@@ -1,0 +1,2409 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MineSim Elétrica — Simulador de Circuitos, Automação e Instrumentação para Mineração</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600;700&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --bg-main: #0b1120;
+      --bg-panel: #111827;
+      --bg-card: #1e293b;
+      --border-tech: #334155;
+      --wire-power: #ef4444;
+      --wire-ctrl: #3b82f6;
+      --wire-gnd: #94a3b8;
+      --wire-analog: #10b981;
+      --accent-warn: #f59e0b;
+    }
+    * { box-sizing: border-box; }
+    body {
+      font-family: 'Inter', sans-serif;
+      background-color: var(--bg-main);
+      color: #e2e8f0;
+      margin: 0;
+      overflow: hidden;
+      user-select: none;
+    }
+    .font-mono-tech { font-family: 'JetBrains Mono', monospace; }
+
+    /* Grid CAD no Canvas */
+    .cad-bg {
+      background-color: #0b1120;
+      background-image:
+        linear-gradient(to right, rgba(51, 65, 85, 0.25) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(51, 65, 85, 0.25) 1px, transparent 1px),
+        linear-gradient(to right, rgba(71, 85, 105, 0.35) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(71, 85, 105, 0.35) 1px, transparent 1px);
+      background-size: 20px 20px, 20px 20px, 100px 100px, 100px 100px;
+    }
+
+    /* Animação de fluxo nos fios energizados */
+    @keyframes flowAnim {
+      from { stroke-dashoffset: 24; }
+      to { stroke-dashoffset: 0; }
+    }
+    .wire-energized {
+      stroke-dasharray: 8 4;
+      animation: flowAnim 0.6s linear infinite;
+      filter: drop-shadow(0 0 4px currentColor);
+    }
+    @keyframes beltMove {
+      from { stroke-dashoffset: 20; }
+      to { stroke-dashoffset: 0; }
+    }
+    .belt-running {
+      stroke-dasharray: 10 10;
+      animation: beltMove 0.5s linear infinite;
+    }
+    @keyframes spinMotor {
+      from { transform: rotate(0deg); }
+      to { transform: rotate(360deg); }
+    }
+    @keyframes crusherShake {
+      0%, 100% { transform: translate(0, 0); }
+      25% { transform: translate(-1.5px, 1px); }
+      50% { transform: translate(1.5px, -1px); }
+      75% { transform: translate(-1px, -1px); }
+    }
+    .crusher-active {
+      animation: crusherShake 0.14s linear infinite;
+    }
+
+    /* Scrollbar discreta */
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: #0f172a; }
+    ::-webkit-scrollbar-thumb { background: #334155; border-radius: 3px; }
+    ::-webkit-scrollbar-thumb:hover { background: #475569; }
+
+    .pin-dot { cursor: crosshair; transition: r 0.12s ease; }
+    .pin-dot:hover { r: 6.5; }
+    .comp-group { cursor: grab; }
+    .comp-group:active { cursor: grabbing; }
+    .comp-selected > rect.comp-body {
+      stroke: #38bdf8 !important;
+      stroke-width: 2.5px !important;
+      filter: drop-shadow(0 0 6px rgba(56, 189, 248, 0.45));
+    }
+    .wire-path { cursor: pointer; transition: stroke-width 0.15s; }
+    .wire-path:hover { stroke-width: 4.5px; }
+    .wire-selected { stroke-width: 4.5px !important; filter: drop-shadow(0 0 6px #facc15); }
+  </style>
+</head>
+<body class="h-screen w-screen flex flex-col">
+
+  <!-- ==================== BARRA SUPERIOR (TOOLBAR) ==================== -->
+  <header class="h-14 bg-slate-900 border-b border-slate-700 px-3 flex items-center justify-between gap-2 shrink-0 z-20 overflow-x-auto">
+    <!-- Logo e Título -->
+    <div class="flex items-center gap-2.5 shrink-0">
+      <div class="w-8 h-8 rounded-lg bg-gradient-to-br from-amber-500 to-orange-600 flex items-center justify-center shadow-lg shadow-orange-900/40">
+        <svg class="w-5 h-5 text-slate-950" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z"/>
+        </svg>
+      </div>
+      <div class="leading-tight">
+        <div class="font-bold text-sm text-slate-100 tracking-tight">MineSim <span class="text-amber-400">Elétrica</span></div>
+        <div class="text-[10px] text-slate-400 font-mono-tech">CAD + SCADA Mineração</div>
+      </div>
+    </div>
+
+    <!-- Controles de Simulação -->
+    <div class="flex items-center gap-1.5 bg-slate-800/80 p-1 rounded-lg border border-slate-700 shrink-0">
+      <button id="btnSimToggle" class="px-3 py-1.5 rounded-md text-xs font-semibold flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-500 text-white transition">
+        <span id="simIcon">⏸</span> <span id="simLabel">Pausar</span>
+      </button>
+      <button id="btnSimReset" class="px-2.5 py-1.5 rounded-md text-xs font-medium bg-slate-700 hover:bg-slate-600 text-slate-200 transition" title="Resetar estados da simulação">
+        ↺ Reset
+      </button>
+      <div class="h-5 w-px bg-slate-700 mx-0.5"></div>
+      <div id="simStatusBadge" class="px-2 py-1 rounded text-[11px] font-mono-tech font-bold bg-emerald-950 text-emerald-400 border border-emerald-700/60">
+        ● SIMULANDO
+      </div>
+      <div class="hidden xl:flex items-center gap-2 px-2 text-[11px] font-mono-tech text-slate-300">
+        <span id="telVoltage" class="text-amber-400">440V 3~</span>
+        <span class="text-slate-600">|</span>
+        <span id="telCurrent" class="text-sky-400">0.0 A</span>
+      </div>
+    </div>
+
+    <!-- Norma e Cenários -->
+    <div class="flex items-center gap-2 shrink-0">
+      <select id="selStandard" class="bg-slate-800 border border-slate-700 text-xs text-slate-200 rounded-md px-2 py-1.5 focus:outline-none focus:border-sky-500" title="Norma Elétrica">
+        <option value="IEC_440">IEC 380/440V (Mineração BR)</option>
+        <option value="IEC_690">IEC 690V (Mineração Pesada)</option>
+        <option value="NEMA_480">NEMA/ANSI 480V</option>
+      </select>
+
+      <select id="selScenario" class="bg-slate-800 border border-amber-600/50 text-xs text-amber-200 rounded-md px-2 py-1.5 focus:outline-none focus:border-amber-400 max-w-[230px]" title="Cenários Pré-Montados">
+        <option value="pump_conv">1. Bomba + Tanque (Convencional Boia)</option>
+        <option value="pump_pid">2. Bomba + Tanque (CLP + 4-20mA + WEG PID)</option>
+        <option value="conveyor_ss">3. Correia Transportadora (Soft Starter + Seg.)</option>
+        <option value="crusher_vfd">4. Britador (Inversor WEG Partida Pesada)</option>
+        <option value="blank">5. Novo Projeto (Em Branco)</option>
+      </select>
+    </div>
+
+    <!-- Ferramentas de Edição e Exportação -->
+    <div class="flex items-center gap-1.5 shrink-0">
+      <div class="flex items-center bg-slate-800 p-0.5 rounded-md border border-slate-700">
+        <button id="btnModeSelect" class="px-2 py-1 rounded text-xs font-medium bg-sky-600 text-white" title="Modo Selecionar/Mover (V)">✋ Mover</button>
+        <button id="btnModeWire" class="px-2 py-1 rounded text-xs font-medium text-slate-300 hover:text-white" title="Modo Conectar Fios (W)">⚡ Fio</button>
+      </div>
+      <select id="selWireType" class="bg-slate-800 border border-slate-700 text-[11px] text-slate-200 rounded-md px-1.5 py-1.5" title="Tipo de Cabo">
+        <option value="power">Força 3~</option>
+        <option value="ctrl">Comando +24V</option>
+        <option value="gnd">Retorno 0V</option>
+        <option value="analog">Sinal 4–20mA</option>
+      </select>
+
+      <div class="flex items-center gap-0.5">
+        <button id="btnZoomIn" class="px-2 py-1.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs" title="Zoom +">+</button>
+        <button id="btnZoomOut" class="px-2 py-1.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs" title="Zoom -">−</button>
+        <button id="btnZoomFit" class="px-2 py-1.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs" title="Enquadrar">⊞</button>
+        <button id="btnDelete" class="px-2 py-1.5 rounded bg-rose-900/60 hover:bg-rose-700 border border-rose-700/60 text-xs text-rose-200" title="Excluir Selecionado (Del)">🗑</button>
+      </div>
+
+      <div class="h-5 w-px bg-slate-700 mx-0.5"></div>
+      <button id="btnBOM" class="px-2 py-1.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs text-slate-200" title="Lista de Materiais (BOM)">📋 BOM</button>
+      <button id="btnDXF" class="px-2.5 py-1.5 rounded bg-indigo-600 hover:bg-indigo-500 text-xs font-semibold text-white" title="Exportar Diagrama AutoCAD (.dxf)">📐 DXF</button>
+      <button id="btnSaveJSON" class="px-2 py-1.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs text-slate-200" title="Salvar Projeto (.json)">💾</button>
+      <button id="btnLoadJSON" class="px-2 py-1.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs text-slate-200" title="Carregar Projeto (.json)">📂</button>
+      <input type="file" id="fileLoadJSON" accept=".json" class="hidden" />
+    </div>
+  </header>
+
+  <!-- ==================== CORPO PRINCIPAL (3 COLUNAS) ==================== -->
+  <div class="flex-1 flex min-h-0 overflow-hidden">
+
+    <!-- COLUNA ESQUERDA: BIBLIOTECA DE COMPONENTES -->
+    <aside class="w-56 bg-slate-900 border-r border-slate-700 flex flex-col shrink-0">
+      <div class="px-3 py-2 border-b border-slate-800 flex items-center justify-between">
+        <span class="text-xs font-semibold uppercase tracking-wider text-slate-400">Biblioteca</span>
+        <span class="text-[10px] text-slate-500">Clique p/ inserir</span>
+      </div>
+      <div id="libraryContainer" class="flex-1 overflow-y-auto p-2 space-y-3 text-xs">
+        <!-- Populado dinamicamente via JS -->
+      </div>
+    </aside>
+
+    <!-- CENTRO: CANVAS INTERATIVO CAD (SVG) -->
+    <main class="flex-1 relative cad-bg overflow-hidden flex flex-col">
+      <!-- Dica rápida flutuante -->
+      <div id="canvasHint" class="absolute top-2 left-2 z-10 bg-slate-900/90 border border-slate-700/80 rounded-lg px-3 py-1.5 text-[11px] text-slate-300 backdrop-blur flex items-center gap-2 shadow-lg">
+        <span class="text-amber-400 font-bold">💡 Dica:</span>
+        <span>Clique no <b>Disjuntor (Q1)</b> ou na <b>Botoeira Liga (S1)</b> direto no diagrama para operar. Use <b>⚡ Fio</b> para conectar bornes.</span>
+        <button onclick="document.getElementById('canvasHint').remove()" class="text-slate-500 hover:text-white ml-1">✕</button>
+      </div>
+
+      <!-- Tooltip de borne -->
+      <div id="pinTooltip" class="hidden fixed z-50 pointer-events-none bg-slate-950/95 border border-sky-500/60 text-slate-100 text-[11px] font-mono-tech px-2 py-1 rounded shadow-xl"></div>
+
+      <!-- SVG Principal -->
+      <svg id="cadSvg" class="w-full h-full block">
+        <defs>
+          <marker id="arrowPower" viewBox="0 0 10 10" refX="6" refY="5" markerWidth="4" markerHeight="4" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#ef4444" />
+          </marker>
+        </defs>
+        <g id="viewport">
+          <g id="wiresLayer"></g>
+          <g id="tempWireLayer"></g>
+          <g id="componentsLayer"></g>
+        </g>
+      </svg>
+
+      <!-- Legenda de Cores de Fios -->
+      <div class="absolute bottom-2 left-2 bg-slate-900/85 border border-slate-700/70 rounded-md px-2.5 py-1 flex items-center gap-3 text-[10px] font-mono-tech text-slate-300 backdrop-blur">
+        <span class="flex items-center gap-1"><span class="w-2.5 h-1 bg-red-500 inline-block rounded"></span>Força 3~</span>
+        <span class="flex items-center gap-1"><span class="w-2.5 h-1 bg-blue-500 inline-block rounded"></span>Cmd +24V</span>
+        <span class="flex items-center gap-1"><span class="w-2.5 h-1 bg-slate-400 inline-block rounded"></span>Ret 0V</span>
+        <span class="flex items-center gap-1"><span class="w-2.5 h-1 bg-emerald-500 inline-block rounded"></span>4–20mA</span>
+      </div>
+    </main>
+
+    <!-- COLUNA DIREITA: SINÓTICO + INSPETOR + FALHAS -->
+    <aside class="w-[380px] bg-slate-900 border-l border-slate-700 flex flex-col shrink-0">
+      <!-- Abas -->
+      <div class="grid grid-cols-3 border-b border-slate-700 bg-slate-950/60 text-xs font-semibold">
+        <button data-tab="synoptic" class="tab-btn py-2.5 border-b-2 border-amber-400 text-amber-400 bg-slate-900">🏭 Sinótico</button>
+        <button data-tab="inspector" class="tab-btn py-2.5 border-b-2 border-transparent text-slate-400 hover:text-slate-200">⚙️ Inspetor</button>
+        <button data-tab="faults" class="tab-btn py-2.5 border-b-2 border-transparent text-slate-400 hover:text-slate-200">⚠️ Falhas</button>
+      </div>
+
+      <!-- Conteúdo das Abas -->
+      <div class="flex-1 overflow-y-auto p-3 space-y-3">
+
+        <!-- ABA 1: SINÓTICO DO PROCESSO -->
+        <div id="tab-synoptic" class="tab-pane space-y-3">
+          <!-- Caixa d'Água / Tanque + Bomba -->
+          <div class="bg-slate-800/80 border border-slate-700 rounded-xl p-3">
+            <div class="flex items-center justify-between mb-2">
+              <h3 class="text-xs font-bold text-sky-300 uppercase tracking-wide">💧 Bombeamento &amp; Tanque</h3>
+              <span id="synTankBadge" class="text-[11px] font-mono-tech px-2 py-0.5 rounded bg-slate-900 text-sky-400 border border-slate-700">Nível: 45.0%</span>
+            </div>
+            <svg viewBox="0 0 330 145" class="w-full h-36 bg-slate-950 rounded-lg border border-slate-800">
+              <!-- Tubulação de recalque -->
+              <path d="M 65 110 L 65 30 L 145 30 L 145 42" fill="none" stroke="#334155" stroke-width="8" stroke-linejoin="round"/>
+              <path id="synPipeFlow" d="M 65 110 L 65 30 L 145 30 L 145 42" fill="none" stroke="#38bdf8" stroke-width="4" stroke-linejoin="round" class="opacity-0"/>
+              <!-- Bomba -->
+              <g transform="translate(65, 110)">
+                <circle r="18" fill="#1e293b" stroke="#64748b" stroke-width="2.5"/>
+                <g id="synPumpImpeller">
+                  <path d="M -10 0 L 10 0 M 0 -10 L 0 10" stroke="#38bdf8" stroke-width="3" stroke-linecap="round"/>
+                </g>
+                <text y="29" text-anchor="middle" fill="#94a3b8" font-size="9" font-family="JetBrains Mono">BOMBA</text>
+              </g>
+              <!-- Tanque -->
+              <rect x="130" y="25" width="110" height="100" rx="4" fill="#0f172a" stroke="#64748b" stroke-width="2"/>
+              <!-- Líquido -->
+              <rect id="synWaterRect" x="132" y="80" width="106" height="43" fill="rgba(14, 165, 233, 0.55)"/>
+              <!-- Sensor Ultrassônico no topo -->
+              <rect x="176" y="16" width="18" height="10" rx="2" fill="#10b981"/>
+              <line id="synUltraBeam" x1="185" y1="26" x2="185" y2="80" stroke="#10b981" stroke-width="1" stroke-dasharray="3 2"/>
+              <text x="185" y="13" text-anchor="middle" fill="#34d399" font-size="8" font-family="JetBrains Mono">LIT 4-20mA</text>
+              <!-- Boia de nível -->
+              <line x1="145" y1="35" x2="145" y2="95" stroke="#475569" stroke-width="1"/>
+              <circle id="synFloatBall" cx="145" cy="80" r="5" fill="#f59e0b" stroke="#fff" stroke-width="1"/>
+              <!-- Saída / Consumo -->
+              <path d="M 240 112 L 295 112" stroke="#334155" stroke-width="6"/>
+              <path id="synOutFlow" d="M 240 112 L 295 112" stroke="#0284c7" stroke-width="3" class="opacity-40"/>
+              <!-- Leituras laterais -->
+              <text x="250" y="42" fill="#94a3b8" font-size="9" font-family="JetBrains Mono">Vazão:</text>
+              <text id="synFlowTxt" x="250" y="54" fill="#38bdf8" font-size="11" font-weight="bold" font-family="JetBrains Mono">0.0 m³/h</text>
+              <text x="250" y="72" fill="#94a3b8" font-size="9" font-family="JetBrains Mono">Pressão:</text>
+              <text id="synPressTxt" x="250" y="84" fill="#10b981" font-size="11" font-weight="bold" font-family="JetBrains Mono">0.0 bar</text>
+              <text id="synMaTxt" x="250" y="100" fill="#a7f3d0" font-size="9" font-family="JetBrains Mono">11.2 mA</text>
+            </svg>
+            <div class="mt-2 flex items-center justify-between gap-2 text-[11px]">
+              <span class="text-slate-400">Válvula Saída (Consumo):</span>
+              <input id="sldTankDrain" type="range" min="0" max="100" value="35" class="flex-1 accent-sky-500">
+              <span id="lblTankDrain" class="font-mono-tech text-sky-300 w-9 text-right">35%</span>
+            </div>
+          </div>
+
+          <!-- Correia Transportadora -->
+          <div class="bg-slate-800/80 border border-slate-700 rounded-xl p-3">
+            <div class="flex items-center justify-between mb-2">
+              <h3 class="text-xs font-bold text-amber-300 uppercase tracking-wide">⛏️ Correia Transportadora</h3>
+              <span id="synBeltBadge" class="text-[11px] font-mono-tech px-2 py-0.5 rounded bg-slate-900 text-slate-400 border border-slate-700">0 RPM</span>
+            </div>
+            <svg viewBox="0 0 330 74" class="w-full h-20 bg-slate-950 rounded-lg border border-slate-800">
+              <!-- Roletes -->
+              <circle cx="40" cy="44" r="14" fill="#1e293b" stroke="#94a3b8" stroke-width="2.5"/>
+              <circle cx="290" cy="44" r="14" fill="#1e293b" stroke="#94a3b8" stroke-width="2.5"/>
+              <!-- Correia -->
+              <line x1="40" y1="30" x2="290" y2="30" stroke="#64748b" stroke-width="4"/>
+              <line id="synBeltLine" x1="40" y1="30" x2="290" y2="30" stroke="#f59e0b" stroke-width="3"/>
+              <line x1="40" y1="58" x2="290" y2="58" stroke="#475569" stroke-width="3"/>
+              <!-- Minério sobre a correia -->
+              <g id="synOreGroup">
+                <polygon points="80,28 92,16 105,28" fill="#78716c"/>
+                <polygon points="155,28 170,14 185,28" fill="#a8a29e"/>
+                <polygon points="225,28 238,17 252,28" fill="#78716c"/>
+              </g>
+              <text x="165" y="13" text-anchor="middle" id="synBeltStatus" fill="#94a3b8" font-size="9" font-family="JetBrains Mono">PARADA</text>
+            </svg>
+            <div class="mt-2 grid grid-cols-2 gap-1.5">
+              <button id="btnSynPullCord" class="px-2 py-1 rounded text-[11px] font-semibold bg-slate-900 hover:bg-rose-900/60 border border-slate-700 text-slate-300 transition">🚨 Cabo Emergência</button>
+              <button id="btnSynMisalign" class="px-2 py-1 rounded text-[11px] font-semibold bg-slate-900 hover:bg-amber-900/60 border border-slate-700 text-slate-300 transition">↔️ Desalinhamento</button>
+            </div>
+          </div>
+
+          <!-- Britador / Peneira -->
+          <div class="bg-slate-800/80 border border-slate-700 rounded-xl p-3">
+            <div class="flex items-center justify-between mb-2">
+              <h3 class="text-xs font-bold text-orange-300 uppercase tracking-wide">⚙️ Britador / Peneira</h3>
+              <span id="synCrusherBadge" class="text-[11px] font-mono-tech px-2 py-0.5 rounded bg-slate-900 text-slate-400 border border-slate-700">0% Torque</span>
+            </div>
+            <div class="flex items-center gap-3">
+              <svg viewBox="0 0 80 64" class="w-20 h-16 bg-slate-950 rounded-lg border border-slate-800 shrink-0">
+                <g id="synCrusherBody">
+                  <polygon points="12,10 68,10 54,54 26,54" fill="#334155" stroke="#94a3b8" stroke-width="2"/>
+                  <line x1="25" y1="18" x2="34" y2="48" stroke="#f97316" stroke-width="3"/>
+                  <line x1="55" y1="18" x2="46" y2="48" stroke="#f97316" stroke-width="3"/>
+                </g>
+              </svg>
+              <div class="flex-1 space-y-1.5 text-[11px]">
+                <div class="flex justify-between text-slate-400">
+                  <span>Carga de Minério:</span>
+                  <span id="lblCrusherLoad" class="font-mono-tech text-orange-300">60%</span>
+                </div>
+                <input id="sldCrusherLoad" type="range" min="10" max="120" value="60" class="w-full accent-orange-500">
+                <div class="text-[10px] text-slate-500">Acima de 100% eleva torque/corrente (risco de sobrecarga).</div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Gráfico de Tendência em Tempo Real -->
+          <div class="bg-slate-800/80 border border-slate-700 rounded-xl p-3">
+            <div class="flex items-center justify-between mb-1.5">
+              <h3 class="text-xs font-bold text-slate-300 uppercase tracking-wide">📈 Tendência em Tempo Real</h3>
+              <div class="flex gap-2 text-[10px] font-mono-tech">
+                <span class="text-sky-400">■ Nível%</span>
+                <span class="text-emerald-400">■ Vel%</span>
+                <span class="text-amber-400">■ Corr(A)</span>
+              </div>
+            </div>
+            <canvas id="trendCanvas" width="330" height="100" class="w-full h-24 bg-slate-950 rounded-lg border border-slate-800"></canvas>
+          </div>
+        </div>
+
+        <!-- ABA 2: INSPETOR & PARAMETRIZAÇÃO -->
+        <div id="tab-inspector" class="tab-pane hidden space-y-3">
+          <div id="inspectorContent" class="text-xs text-slate-400">
+            Selecione um componente no diagrama para editar parâmetros, operar a IHM do Inversor WEG, ajustar a Soft Starter ou abrir o Editor de Lógica do CLP.
+          </div>
+        </div>
+
+        <!-- ABA 3: INJEÇÃO DE FALHAS & ALARMES -->
+        <div id="tab-faults" class="tab-pane hidden space-y-3">
+          <div class="bg-slate-800/80 border border-slate-700 rounded-xl p-3 space-y-2">
+            <div class="flex items-center justify-between">
+              <h3 class="text-xs font-bold text-rose-400 uppercase tracking-wide">⚡ Injeção de Falhas (Mineração)</h3>
+              <button id="btnResetFaults" class="px-2 py-1 rounded bg-emerald-700 hover:bg-emerald-600 text-[11px] font-semibold text-white">Reset Geral</button>
+            </div>
+            <div class="grid grid-cols-1 gap-1.5 text-xs">
+              <button data-fault="overload" class="fault-btn flex items-center justify-between px-3 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-left">
+                <span>🔥 Sobrecarga Térmica no Motor</span>
+                <span class="fault-ind text-[10px] font-mono-tech px-1.5 py-0.5 rounded bg-slate-800 text-slate-400">NORMAL</span>
+              </button>
+              <button data-fault="phaseLoss" class="fault-btn flex items-center justify-between px-3 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-left">
+                <span>⚡ Falta de Fase na Rede (L2)</span>
+                <span class="fault-ind text-[10px] font-mono-tech px-1.5 py-0.5 rounded bg-slate-800 text-slate-400">NORMAL</span>
+              </button>
+              <button data-fault="shortCircuit" class="fault-btn flex items-center justify-between px-3 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-left">
+                <span>💥 Curto-Circuito na Carga</span>
+                <span class="fault-ind text-[10px] font-mono-tech px-1.5 py-0.5 rounded bg-slate-800 text-slate-400">NORMAL</span>
+              </button>
+              <button data-fault="wireBreak420" class="fault-btn flex items-center justify-between px-3 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-left">
+                <span>📡 Rompimento Cabo 4–20mA (&lt;4mA)</span>
+                <span class="fault-ind text-[10px] font-mono-tech px-1.5 py-0.5 rounded bg-slate-800 text-slate-400">NORMAL</span>
+              </button>
+              <button data-fault="pullCord" class="fault-btn flex items-center justify-between px-3 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-left">
+                <span>🚨 Chave Emergência Cabo (Pull-Cord)</span>
+                <span class="fault-ind text-[10px] font-mono-tech px-1.5 py-0.5 rounded bg-slate-800 text-slate-400">NORMAL</span>
+              </button>
+              <button data-fault="misalign" class="fault-btn flex items-center justify-between px-3 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-left">
+                <span>↔️ Desalinhamento de Correia</span>
+                <span class="fault-ind text-[10px] font-mono-tech px-1.5 py-0.5 rounded bg-slate-800 text-slate-400">NORMAL</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="bg-slate-800/80 border border-slate-700 rounded-xl p-3">
+            <div class="flex items-center justify-between mb-2">
+              <h3 class="text-xs font-bold text-slate-300 uppercase tracking-wide">📜 Histórico de Alarmes (SCADA)</h3>
+              <button id="btnClearLog" class="text-[10px] text-slate-400 hover:text-white">Limpar</button>
+            </div>
+            <div id="alarmLog" class="h-56 overflow-y-auto space-y-1 font-mono-tech text-[10px] bg-slate-950 p-2 rounded-lg border border-slate-800">
+              <div class="text-slate-500">Sistema inicializado.</div>
+            </div>
+          </div>
+        </div>
+
+      </div>
+    </aside>
+  </div>
+
+  <!-- ==================== BARRA DE STATUS INFERIOR ==================== -->
+  <footer class="h-7 bg-slate-950 border-t border-slate-800 px-3 flex items-center justify-between text-[11px] font-mono-tech text-slate-400 shrink-0">
+    <div class="flex items-center gap-4">
+      <span id="statusMode">Modo: Selecionar/Mover</span>
+      <span id="statusStd">Norma: IEC 380/440V</span>
+      <span id="statusCount">Comp: 0 | Fios: 0</span>
+    </div>
+    <div id="statusMsg" class="text-sky-400 truncate max-w-md">Pronto. Clique nos componentes do diagrama para interagir.</div>
+  </footer>
+
+  <!-- ==================== MODAL: EDITOR VISUAL DE LÓGICA DO CLP ==================== -->
+  <div id="plcModal" class="hidden fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-4xl max-h-[88vh] flex flex-col shadow-2xl">
+      <div class="px-5 py-3.5 border-b border-slate-800 flex items-center justify-between">
+        <div>
+          <h2 class="text-sm font-bold text-sky-300">🧠 Editor Visual de Lógica do CLP / Relé Programável</h2>
+          <p class="text-[11px] text-slate-400">Blocos executados em tempo real a cada ciclo de varredura (Scan 100ms)</p>
+        </div>
+        <button id="btnClosePLC" class="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-xs text-slate-300">✕ Fechar</button>
+      </div>
+      <div class="p-4 flex-1 overflow-y-auto space-y-3">
+        <!-- Barra de adicionar bloco -->
+        <div class="flex flex-wrap items-center gap-2 bg-slate-950 p-2.5 rounded-xl border border-slate-800 text-xs">
+          <span class="text-slate-400 font-semibold">Adicionar Bloco:</span>
+          <button onclick="addPLCBlock('AND')" class="px-2.5 py-1 rounded bg-sky-900/60 hover:bg-sky-800 border border-sky-700 text-sky-200">+ AND</button>
+          <button onclick="addPLCBlock('OR')" class="px-2.5 py-1 rounded bg-sky-900/60 hover:bg-sky-800 border border-sky-700 text-sky-200">+ OR</button>
+          <button onclick="addPLCBlock('NOT')" class="px-2.5 py-1 rounded bg-sky-900/60 hover:bg-sky-800 border border-sky-700 text-sky-200">+ NOT</button>
+          <button onclick="addPLCBlock('SELO')" class="px-2.5 py-1 rounded bg-indigo-900/60 hover:bg-indigo-800 border border-indigo-700 text-indigo-200">+ SELO (SET/RST)</button>
+          <button onclick="addPLCBlock('TON')" class="px-2.5 py-1 rounded bg-amber-900/60 hover:bg-amber-800 border border-amber-700 text-amber-200">+ TON (Atraso Ligar)</button>
+          <button onclick="addPLCBlock('TOF')" class="px-2.5 py-1 rounded bg-amber-900/60 hover:bg-amber-800 border border-amber-700 text-amber-200">+ TOF (Atraso Desligar)</button>
+          <button onclick="addPLCBlock('COMP_AI')" class="px-2.5 py-1 rounded bg-emerald-900/60 hover:bg-emerald-800 border border-emerald-700 text-emerald-200">+ Comparador 4–20mA</button>
+          <button onclick="addPLCBlock('SCALE_AO')" class="px-2.5 py-1 rounded bg-teal-900/60 hover:bg-teal-800 border border-teal-700 text-teal-200">+ Escala AO1</button>
+        </div>
+        <!-- Lista de blocos -->
+        <div id="plcBlocksList" class="space-y-2"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: LISTA DE MATERIAIS (BOM) ==================== -->
+  <div id="bomModal" class="hidden fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-2xl max-h-[82vh] flex flex-col shadow-2xl">
+      <div class="px-5 py-3.5 border-b border-slate-800 flex items-center justify-between">
+        <h2 class="text-sm font-bold text-amber-300">📋 Lista de Materiais (BOM — Bill of Materials)</h2>
+        <div class="flex gap-2">
+          <button id="btnExportBOMCsv" class="px-3 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-xs font-semibold text-white">⬇ Exportar CSV</button>
+          <button id="btnCloseBOM" class="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-xs text-slate-300">✕</button>
+        </div>
+      </div>
+      <div class="p-4 flex-1 overflow-y-auto">
+        <table class="w-full text-xs text-left border-collapse">
+          <thead>
+            <tr class="border-b border-slate-700 text-slate-400">
+              <th class="py-2 px-2">Item / Descrição</th>
+              <th class="py-2 px-2">Tags no Projeto</th>
+              <th class="py-2 px-2 text-right">Qtd</th>
+            </tr>
+          </thead>
+          <tbody id="bomTableBody" class="divide-y divide-slate-800 font-mono-tech"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <!-- TOAST DE NOTIFICAÇÃO -->
+  <div id="toast" class="hidden fixed bottom-10 right-5 z-50 bg-slate-900 border border-sky-500 text-slate-100 text-xs px-4 py-2.5 rounded-lg shadow-2xl"></div>
+
+<script>
+/* ============================================================================
+ * MINESIM ELÉTRICA — MOTOR COMPLETO DE SIMULAÇÃO ELÉTRICA, AUTOMAÇÃO E DXF
+ * ============================================================================ */
+
+// --- 1. NORMAS ELÉTRICAS ---
+const STANDARDS = {
+  IEC_440: {
+    name: 'IEC 380/440V (Mineração BR)',
+    voltage: 440,
+    ctrlVoltage: '24Vcc',
+    prefixes: {
+      FEEDER_3P: 'AL', PSU_24V: 'G', BREAKER_3P: 'Q', CONTACTOR: 'K', THERMAL: 'F',
+      VFD_WEG: 'U', SOFT_STARTER: 'SS', PLC: 'CLP',
+      BTN_EMERG: 'S0', BTN_START: 'S1', BTN_STOP: 'S2', SELECTOR: 'S3', TIMER_TON: 'KT', LAMP: 'H',
+      FLOAT_SW: 'LSL', ULTRA_420: 'LIT', PULL_CORD: 'ZS', MISALIGN: 'ZA', PRESS_420: 'PIT',
+      MOTOR_PUMP: 'M', MOTOR_BELT: 'M', MOTOR_CRUSHER: 'M'
+    }
+  },
+  IEC_690: {
+    name: 'IEC 690V (Mineração Pesada)',
+    voltage: 690,
+    ctrlVoltage: '24Vcc',
+    prefixes: {
+      FEEDER_3P: 'AL', PSU_24V: 'G', BREAKER_3P: 'Q', CONTACTOR: 'K', THERMAL: 'F',
+      VFD_WEG: 'U', SOFT_STARTER: 'SS', PLC: 'CLP',
+      BTN_EMERG: 'S0', BTN_START: 'S1', BTN_STOP: 'S2', SELECTOR: 'S3', TIMER_TON: 'KT', LAMP: 'H',
+      FLOAT_SW: 'LSL', ULTRA_420: 'LIT', PULL_CORD: 'ZS', MISALIGN: 'ZA', PRESS_420: 'PIT',
+      MOTOR_PUMP: 'M', MOTOR_BELT: 'M', MOTOR_CRUSHER: 'M'
+    }
+  },
+  NEMA_480: {
+    name: 'NEMA/ANSI 480V',
+    voltage: 480,
+    ctrlVoltage: '120Vca/24Vcc',
+    prefixes: {
+      FEEDER_3P: 'PWR', PSU_24V: 'PS', BREAKER_3P: 'CB', CONTACTOR: 'M', THERMAL: 'OL',
+      VFD_WEG: 'VFD', SOFT_STARTER: 'RVSS', PLC: 'PLC',
+      BTN_EMERG: 'E-STOP', BTN_START: 'PB-ST', BTN_STOP: 'PB-SP', SELECTOR: 'SSW', TIMER_TON: 'TR', LAMP: 'LT',
+      FLOAT_SW: 'LSL', ULTRA_420: 'LIT', PULL_CORD: 'PC', MISALIGN: 'MA', PRESS_420: 'PIT',
+      MOTOR_PUMP: 'MTR', MOTOR_BELT: 'MTR', MOTOR_CRUSHER: 'MTR'
+    }
+  }
+};
+
+// --- 2. 10 PERFIS PADRONIZADOS DO INVERSOR WEG (CFW500 / CFW11) ---
+const WEG_PROFILES = [
+  { id: 1, name: '01 - Partida Direta via IHM (Local)', desc: 'Controle total pelos botões LIGA/DESLIGA e setas na IHM.', params: { P0220: 'LOC', P0221: 'IHM', P0202: 'V/F', P0100: 5, P0101: 5, P0104: 0, P0136: 2, P0263: 'Sem Função', P0264: 'Sem Função', P0265: 'Sem Função', P0266: 'Sem Função' } },
+  { id: 2, name: '02 - Comando a 2 Fios (Remoto DI1)', desc: 'DI1 fechado = Gira; DI1 aberto = Para. Ideal para CLP ou chave seletora.', params: { P0220: 'REM', P0222: 'IHM', P0202: 'V/F', P0100: 5, P0101: 5, P0104: 0, P0136: 2, P0263: 'Gira/Para (2F)', P0264: 'Sentido Giro', P0265: 'Reset Falha', P0266: 'Sem Função' } },
+  { id: 3, name: '03 - Comando a 3 Fios (DI1 Liga / DI2 Desl)', desc: 'Pulso NA em DI1 liga com selo interno; abertura NF em DI2 desliga.', params: { P0220: 'REM', P0222: 'IHM', P0202: 'V/F', P0100: 5, P0101: 5, P0104: 0, P0136: 2, P0263: 'Liga (3F)', P0264: 'Desliga (3F)', P0265: 'Reset Falha', P0266: 'Sem Função' } },
+  { id: 4, name: '04 - Potenciômetro Eletrônico (EP)', desc: 'DI1 Gira/Para; DI3 Acelera (+Hz) e DI4 Desacelera (-Hz).', params: { P0220: 'REM', P0222: 'EP', P0202: 'V/F', P0100: 6, P0101: 6, P0104: 0, P0136: 2, P0263: 'Gira/Para', P0264: 'Reset', P0265: 'EP Acelera (+)', P0266: 'EP Desacel (-)' } },
+  { id: 5, name: '05 - Referência Analógica 4–20 mA (AI1)', desc: 'Frequência proporcional ao sinal 4–20 mA na entrada AI1 (4mA=Min, 20mA=Max).', params: { P0220: 'REM', P0222: 'AI1 (4-20mA)', P0202: 'V/F', P0100: 4, P0101: 4, P0104: 0, P0136: 2, P0263: 'Gira/Para', P0264: 'Reset', P0265: 'Sem Função', P0266: 'Sem Função' } },
+  { id: 6, name: '06 - Multispeed (Velocidades Fixas DIs)', desc: 'Combinação de DI2/DI3/DI4 seleciona velocidades pré-programadas (15/30/45/60 Hz).', params: { P0220: 'REM', P0222: 'Multispeed', P0202: 'V/F', P0100: 5, P0101: 5, P0104: 0, P0136: 2, P0263: 'Gira/Para', P0264: 'MS Bit 0', P0265: 'MS Bit 1', P0266: 'Reset' } },
+  { id: 7, name: '07 - Controle PID Interno (Malha 4–20 mA)', desc: 'Mantém nível/pressão no Setpoint P0525 lendo AI1 (4–20 mA) em malha fechada.', params: { P0220: 'REM', P0222: 'PID Interno', P0202: 'V/F', P0100: 3, P0101: 3, P0104: 0, P0136: 3, P0263: 'Habilita PID', P0264: 'Reset', P0265: 'Sem Função', P0266: 'Sem Função', P0520: 1.8, P0521: 0.35, P0525: 65 } },
+  { id: 8, name: '08 - Rampa em S + Flying Start (Alta Inércia)', desc: 'Suaviza aceleração/desaceleração (Rampa S) e sincroniza rotor em movimento.', params: { P0220: 'REM', P0222: 'IHM', P0202: 'V/F', P0100: 12, P0101: 12, P0104: 1, P0136: 4, P0263: 'Gira/Para', P0264: 'Reset', P0265: 'Sem Função', P0266: 'Sem Função' } },
+  { id: 9, name: '09 - Vetorial Sensorless + Boost Torque', desc: 'Alto torque de partida para britadores, bombas de polpa e correias carregadas.', params: { P0220: 'REM', P0222: 'IHM', P0202: 'Vetorial SL', P0100: 8, P0101: 6, P0104: 0, P0136: 12, P0263: 'Gira/Para', P0264: 'Reset', P0265: 'Sem Função', P0266: 'Sem Função' } },
+  { id: 10, name: '10 - Reversão + Frenagem CC / Reostática', desc: 'Permite reversão rápida via DI2 com injeção de frenagem CC na parada.', params: { P0220: 'REM', P0222: 'IHM', P0202: 'Vetorial SL', P0100: 4, P0101: 2.5, P0104: 0, P0136: 6, P0263: 'Gira/Para', P0264: 'Reverso', P0265: 'Frenagem CC', P0266: 'Reset' } }
+];
+
+// --- 3. DEFINIÇÃO DOS COMPONENTES DA BIBLIOTECA ---
+const COMP_DEFS = {
+  FEEDER_3P: {
+    cat: 'Força & Proteção', label: 'Alimentação 3~', w: 90, h: 52, color: '#7f1d1d',
+    pins: [
+      { id: 'L1', x: 18, y: 52, kind: 'power' }, { id: 'L2', x: 45, y: 52, kind: 'power' },
+      { id: 'L3', x: 72, y: 52, kind: 'power' }
+    ]
+  },
+  PSU_24V: {
+    cat: 'Força & Proteção', label: 'Fonte 24Vcc', w: 80, h: 52, color: '#1e3a8a',
+    pins: [
+      { id: '+24V', x: 24, y: 52, kind: 'ctrl' }, { id: '0V', x: 56, y: 52, kind: 'gnd' }
+    ]
+  },
+  BREAKER_3P: {
+    cat: 'Força & Proteção', label: 'Disjuntor 3P', w: 90, h: 64, color: '#334155',
+    pins: [
+      { id: '1', x: 18, y: 0, kind: 'power' }, { id: '3', x: 45, y: 0, kind: 'power' }, { id: '5', x: 72, y: 0, kind: 'power' },
+      { id: '2', x: 18, y: 64, kind: 'power' }, { id: '4', x: 45, y: 64, kind: 'power' }, { id: '6', x: 72, y: 64, kind: 'power' }
+    ]
+  },
+  CONTACTOR: {
+    cat: 'Força & Proteção', label: 'Contator 3P+Aux', w: 120, h: 78, color: '#1e293b',
+    pins: [
+      { id: '1', x: 16, y: 0, kind: 'power' }, { id: '3', x: 38, y: 0, kind: 'power' }, { id: '5', x: 60, y: 0, kind: 'power' },
+      { id: '2', x: 16, y: 78, kind: 'power' }, { id: '4', x: 38, y: 78, kind: 'power' }, { id: '6', x: 60, y: 78, kind: 'power' },
+      { id: '13', x: 86, y: 0, kind: 'ctrl' }, { id: '14', x: 86, y: 78, kind: 'ctrl' },
+      { id: 'A1', x: 108, y: 0, kind: 'ctrl' }, { id: 'A2', x: 108, y: 78, kind: 'gnd' }
+    ]
+  },
+  THERMAL: {
+    cat: 'Força & Proteção', label: 'Relé Térmico', w: 116, h: 66, color: '#312e81',
+    pins: [
+      { id: '1', x: 16, y: 0, kind: 'power' }, { id: '3', x: 38, y: 0, kind: 'power' }, { id: '5', x: 60, y: 0, kind: 'power' },
+      { id: '2', x: 16, y: 66, kind: 'power' }, { id: '4', x: 38, y: 66, kind: 'power' }, { id: '6', x: 60, y: 66, kind: 'power' },
+      { id: '95', x: 84, y: 0, kind: 'ctrl' }, { id: '96', x: 84, y: 66, kind: 'ctrl' },
+      { id: '97', x: 104, y: 0, kind: 'ctrl' }, { id: '98', x: 104, y: 66, kind: 'ctrl' }
+    ]
+  },
+  VFD_WEG: {
+    cat: 'Acionamentos', label: 'Inversor WEG', w: 146, h: 112, color: '#0c4a6e',
+    pins: [
+      { id: 'R', x: 20, y: 0, kind: 'power' }, { id: 'S', x: 46, y: 0, kind: 'power' }, { id: 'T', x: 72, y: 0, kind: 'power' },
+      { id: 'U', x: 20, y: 112, kind: 'power' }, { id: 'V', x: 46, y: 112, kind: 'power' }, { id: 'W', x: 72, y: 112, kind: 'power' },
+      { id: 'DI1', x: 146, y: 18, kind: 'ctrl' }, { id: 'DI2', x: 146, y: 36, kind: 'ctrl' },
+      { id: 'DI3', x: 146, y: 54, kind: 'ctrl' }, { id: 'DI4', x: 146, y: 72, kind: 'ctrl' },
+      { id: 'AI1', x: 146, y: 94, kind: 'analog' },
+      { id: 'RL1A', x: 104, y: 0, kind: 'ctrl' }, { id: 'RL1B', x: 126, y: 0, kind: 'ctrl' }
+    ]
+  },
+  SOFT_STARTER: {
+    cat: 'Acionamentos', label: 'Soft Starter', w: 138, h: 100, color: '#1e3a5f',
+    pins: [
+      { id: 'R', x: 20, y: 0, kind: 'power' }, { id: 'S', x: 46, y: 0, kind: 'power' }, { id: 'T', x: 72, y: 0, kind: 'power' },
+      { id: 'U', x: 20, y: 100, kind: 'power' }, { id: 'V', x: 46, y: 100, kind: 'power' }, { id: 'W', x: 72, y: 100, kind: 'power' },
+      { id: 'DI1', x: 138, y: 24, kind: 'ctrl' },
+      { id: 'BYP', x: 138, y: 52, kind: 'ctrl' },
+      { id: 'FLT', x: 138, y: 78, kind: 'ctrl' }
+    ]
+  },
+  PLC: {
+    cat: 'Automação', label: 'CLP Programável', w: 164, h: 120, color: '#0f172a',
+    pins: [
+      { id: '+24V', x: 18, y: 0, kind: 'ctrl' }, { id: '0V', x: 42, y: 0, kind: 'gnd' },
+      { id: 'DI1', x: 72, y: 0, kind: 'ctrl' }, { id: 'DI2', x: 94, y: 0, kind: 'ctrl' },
+      { id: 'DI3', x: 116, y: 0, kind: 'ctrl' }, { id: 'DI4', x: 138, y: 0, kind: 'ctrl' },
+      { id: 'DO1', x: 24, y: 120, kind: 'ctrl' }, { id: 'DO2', x: 52, y: 120, kind: 'ctrl' },
+      { id: 'DO3', x: 80, y: 120, kind: 'ctrl' }, { id: 'DO4', x: 108, y: 120, kind: 'ctrl' },
+      { id: 'AI1', x: 0, y: 44, kind: 'analog' }, { id: 'AI2', x: 0, y: 76, kind: 'analog' },
+      { id: 'AO1', x: 164, y: 60, kind: 'analog' }
+    ]
+  },
+  BTN_EMERG: {
+    cat: 'Comandos Elétricos', label: 'Emergência (NF)', w: 68, h: 54, color: '#7f1d1d',
+    pins: [ { id: '11', x: 34, y: 0, kind: 'ctrl' }, { id: '12', x: 34, y: 54, kind: 'ctrl' } ]
+  },
+  BTN_START: {
+    cat: 'Comandos Elétricos', label: 'Botoeira Liga (NA)', w: 68, h: 54, color: '#064e3b',
+    pins: [ { id: '13', x: 34, y: 0, kind: 'ctrl' }, { id: '14', x: 34, y: 54, kind: 'ctrl' } ]
+  },
+  BTN_STOP: {
+    cat: 'Comandos Elétricos', label: 'Botoeira Desl (NF)', w: 68, h: 54, color: '#7c2d12',
+    pins: [ { id: '11', x: 34, y: 0, kind: 'ctrl' }, { id: '12', x: 34, y: 54, kind: 'ctrl' } ]
+  },
+  SELECTOR: {
+    cat: 'Comandos Elétricos', label: 'Seletora 2 Pos', w: 68, h: 54, color: '#1e293b',
+    pins: [ { id: '13', x: 34, y: 0, kind: 'ctrl' }, { id: '14', x: 34, y: 54, kind: 'ctrl' } ]
+  },
+  TIMER_TON: {
+    cat: 'Comandos Elétricos', label: 'Temporizador TON', w: 88, h: 64, color: '#3b0764',
+    pins: [
+      { id: 'A1', x: 24, y: 0, kind: 'ctrl' }, { id: 'A2', x: 24, y: 64, kind: 'gnd' },
+      { id: '15', x: 64, y: 0, kind: 'ctrl' }, { id: '18', x: 64, y: 64, kind: 'ctrl' }
+    ]
+  },
+  LAMP: {
+    cat: 'Comandos Elétricos', label: 'Sinaleiro LED', w: 56, h: 54, color: '#1e293b',
+    pins: [ { id: 'X1', x: 28, y: 0, kind: 'ctrl' }, { id: 'X2', x: 28, y: 54, kind: 'gnd' } ]
+  },
+  FLOAT_SW: {
+    cat: 'Instrumentação & Campo', label: 'Chave Boia Nível', w: 80, h: 54, color: '#0e7490',
+    pins: [ { id: '11', x: 40, y: 0, kind: 'ctrl' }, { id: '12', x: 40, y: 54, kind: 'ctrl' } ]
+  },
+  ULTRA_420: {
+    cat: 'Instrumentação & Campo', label: 'Ultrassônico 4-20mA', w: 94, h: 54, color: '#065f46',
+    pins: [ { id: 'OUT', x: 94, y: 27, kind: 'analog' } ]
+  },
+  PULL_CORD: {
+    cat: 'Instrumentação & Campo', label: 'Chave Cabo (NF)', w: 84, h: 54, color: '#991b1b',
+    pins: [ { id: '11', x: 42, y: 0, kind: 'ctrl' }, { id: '12', x: 42, y: 54, kind: 'ctrl' } ]
+  },
+  MISALIGN: {
+    cat: 'Instrumentação & Campo', label: 'Desalinhamento (NF)', w: 88, h: 54, color: '#92400e',
+    pins: [ { id: '11', x: 44, y: 0, kind: 'ctrl' }, { id: '12', x: 44, y: 54, kind: 'ctrl' } ]
+  },
+  PRESS_420: {
+    cat: 'Instrumentação & Campo', label: 'Transm. Pressão 4-20', w: 94, h: 54, color: '#065f46',
+    pins: [ { id: 'OUT', x: 94, y: 27, kind: 'analog' } ]
+  },
+  MOTOR_PUMP: {
+    cat: 'Motores & Cargas', label: 'Motor Bomba d\'Água', w: 96, h: 74, color: '#1e3a8a',
+    pins: [ { id: 'U1', x: 20, y: 0, kind: 'power' }, { id: 'V1', x: 48, y: 0, kind: 'power' }, { id: 'W1', x: 76, y: 0, kind: 'power' } ]
+  },
+  MOTOR_BELT: {
+    cat: 'Motores & Cargas', label: 'Motor Correia', w: 96, h: 74, color: '#78350f',
+    pins: [ { id: 'U1', x: 20, y: 0, kind: 'power' }, { id: 'V1', x: 48, y: 0, kind: 'power' }, { id: 'W1', x: 76, y: 0, kind: 'power' } ]
+  },
+  MOTOR_CRUSHER: {
+    cat: 'Motores & Cargas', label: 'Motor Britador', w: 96, h: 74, color: '#7c2d12',
+    pins: [ { id: 'U1', x: 20, y: 0, kind: 'power' }, { id: 'V1', x: 48, y: 0, kind: 'power' }, { id: 'W1', x: 76, y: 0, kind: 'power' } ]
+  }
+};
+
+// --- 4. ESTADO GLOBAL DO APLICATIVO ---
+const app = {
+  standard: 'IEC_440',
+  running: true,
+  mode: 'select', // 'select' | 'wire'
+  wireType: 'ctrl',
+  selectedId: null, // comp id ou wire id
+  selectedType: null, // 'comp' | 'wire'
+  wireStart: null, // { compId, pinId, x, y }
+  zoom: 0.92,
+  panX: 20,
+  panY: 20,
+  components: [],
+  wires: [],
+  process: {
+    tankLevel: 42, // 0..100 %
+    tankDrain: 35, // 0..100 %
+    pumpFlow: 0,   // m3/h
+    pressure: 0,   // bar
+    beltSpeed: 0,  // 0..100 %
+    crusherLoad: 60, // 10..120 %
+    crusherSpeed: 0,
+    totalCurrent: 0
+  },
+  faults: {
+    overload: false,
+    phaseLoss: false,
+    shortCircuit: false,
+    wireBreak420: false,
+    pullCord: false,
+    misalign: false
+  },
+  pinStates: {}, // "compId:pinId" => { power: Set, ctrl24: bool, gnd0: bool, analog: number|null, vfdFreq: number, ssVolt: number }
+  trendData: [],
+  activePlcId: null
+};
+
+let idCounter = 1;
+function nextId(prefix = 'c') { return `${prefix}_${idCounter++}`; }
+
+// --- 5. UTILITÁRIOS DE LOG E TOAST ---
+function addLog(msg, level = 'info') {
+  const el = document.getElementById('alarmLog');
+  if (!el) return;
+  const t = new Date().toLocaleTimeString('pt-BR');
+  const colors = { info: 'text-slate-300', ok: 'text-emerald-400', warn: 'text-amber-400', err: 'text-rose-400 font-bold' };
+  const div = document.createElement('div');
+  div.className = colors[level] || colors.info;
+  div.textContent = `[${t}] ${msg}`;
+  el.prepend(div);
+  while (el.children.length > 60) el.removeChild(el.lastChild);
+}
+
+function showToast(msg) {
+  const t = document.getElementById('toast');
+  t.textContent = msg;
+  t.classList.remove('hidden');
+  clearTimeout(showToast._tm);
+  showToast._tm = setTimeout(() => t.classList.add('hidden'), 2600);
+}
+
+// --- 6. CRIAÇÃO DE COMPONENTES COM PROPRIEDADES PADRÃO ---
+function createComponent(type, x, y, customTag = null, extra = {}) {
+  const std = STANDARDS[app.standard];
+  const basePref = std.prefixes[type] || 'X';
+  const count = app.components.filter(c => c.type === type).length + 1;
+  const tag = customTag || `${basePref}${count}`;
+
+  const comp = {
+    id: nextId('comp'),
+    type,
+    x: Math.round(x / 10) * 10,
+    y: Math.round(y / 10) * 10,
+    tag,
+    baseIndex: count,
+    state: {},
+    props: {}
+  };
+
+  if (type === 'BREAKER_3P') comp.state.closed = true;
+  if (type === 'CONTACTOR') comp.state.energized = false;
+  if (type === 'THERMAL') { comp.state.tripped = false; comp.props.tripCurrent = 25; }
+  if (type === 'BTN_EMERG') comp.state.pressed = false;
+  if (type === 'BTN_START') comp.state.pressed = false;
+  if (type === 'BTN_STOP') comp.state.pressed = false;
+  if (type === 'SELECTOR') comp.state.on = false;
+  if (type === 'TIMER_TON') { comp.props.delay = 3.0; comp.state.elapsed = 0; comp.state.done = false; comp.state.energized = false; }
+  if (type === 'LAMP') { comp.props.color = extra.color || 'green'; comp.state.lit = false; }
+  if (type === 'FLOAT_SW') { comp.props.lowPct = 30; comp.props.highPct = 85; comp.state.closed = true; }
+  if (type === 'ULTRA_420' || type === 'PRESS_420') { comp.state.mA = 4.0; }
+  if (type === 'MOTOR_PUMP' || type === 'MOTOR_BELT' || type === 'MOTOR_CRUSHER') {
+    comp.props.powerKw = type === 'MOTOR_CRUSHER' ? 75 : (type === 'MOTOR_BELT' ? 30 : 15);
+    comp.state.rpm = 0; comp.state.freq = 0; comp.state.current = 0; comp.state.running = false;
+  }
+  if (type === 'VFD_WEG') {
+    comp.props = {
+      profile: 2,
+      P0100: 5, P0101: 5, P0104: 0, P0133: 10, P0134: 60, P0135: 45, P0136: 2,
+      P0202: 'V/F', P0220: 'REM', P0221: 'IHM', P0222: 'IHM',
+      P0263: 'Gira/Para (2F)', P0264: 'Sentido Giro', P0265: 'Reset Falha', P0266: 'Sem Função',
+      P0520: 1.8, P0521: 0.35, P0525: 65,
+      refFreq: 60
+    };
+    comp.state = {
+      powered: false, running: false, freq: 0, current: 0, dcBus: 0,
+      status: 'OFF', fault: null, dir: 1, locRun: false, latch3w: false, pidInt: 0, ai1mA: 4.0
+    };
+  }
+  if (type === 'SOFT_STARTER') {
+    comp.props = { vInit: 40, tAccel: 6, tDecel: 4, iLimit: 300 };
+    comp.state = { powered: false, running: false, voltPct: 0, bypass: false, fault: null, current: 0 };
+  }
+  if (type === 'PLC') {
+    comp.state = {
+      powered: false,
+      DI: { DI1: false, DI2: false, DI3: false, DI4: false },
+      DO: { DO1: false, DO2: false, DO3: false, DO4: false },
+      AI: { AI1: 4.0, AI2: 4.0 },
+      AO: { AO1: 4.0 }
+    };
+    comp.props.blocks = extra.blocks || [];
+  }
+
+  Object.assign(comp.props, extra.props || {});
+  Object.assign(comp.state, extra.state || {});
+  if (type === 'VFD_WEG' && extra.profile) applyWEGProfile(comp, extra.profile);
+  return comp;
+}
+
+function applyWEGProfile(comp, profileId) {
+  const prof = WEG_PROFILES.find(p => p.id === Number(profileId));
+  if (!prof) return;
+  comp.props.profile = prof.id;
+  Object.assign(comp.props, prof.params);
+  addLog(`${comp.tag}: Perfil WEG aplicado -> ${prof.name}`, 'info');
+}
+
+function connectWire(c1, p1, c2, p2, type = 'ctrl') {
+  app.wires.push({ id: nextId('w'), fromComp: c1.id, fromPin: p1, toComp: c2.id, toPin: p2, type });
+}
+
+// --- 7. CENÁRIOS PRÉ-MONTADOS (100% CABEADOS) ---
+function loadScenario(name) {
+  app.components = [];
+  app.wires = [];
+  app.selectedId = null;
+  app.selectedType = null;
+  app.wireStart = null;
+  resetAllFaults(false);
+  app.process.tankLevel = 42;
+  app.process.beltSpeed = 0;
+  app.process.crusherSpeed = 0;
+
+  if (name === 'pump_conv') {
+    // Cenário 1: Bomba + Tanque (Convencional com Boia + Contato de Selo)
+    const al = createComponent('FEEDER_3P', 50, 40, 'AL1');
+    const q1 = createComponent('BREAKER_3P', 50, 130, 'Q1');
+    const k1 = createComponent('CONTACTOR', 50, 230, 'K1');
+    const f1 = createComponent('THERMAL', 50, 350, 'F1');
+    const m1 = createComponent('MOTOR_PUMP', 50, 460, 'M1');
+
+    const psu = createComponent('PSU_24V', 260, 40, 'G1');
+    const s0 = createComponent('BTN_EMERG', 260, 130, 'S0');
+    const s2 = createComponent('BTN_STOP', 260, 210, 'S2');
+    const s1 = createComponent('BTN_START', 260, 290, 'S1');
+    const boia = createComponent('FLOAT_SW', 370, 290, 'LSL1');
+    const hRun = createComponent('LAMP', 490, 360, 'H1', { color: 'green' });
+    const hFlt = createComponent('LAMP', 570, 360, 'H2', { color: 'red' });
+
+    app.components.push(al, q1, k1, f1, m1, psu, s0, s2, s1, boia, hRun, hFlt);
+
+    // Força 3~
+    ['L1:1', 'L2:3', 'L3:5'].forEach(pair => { const [a, b] = pair.split(':'); connectWire(al, a, q1, b, 'power'); });
+    ['2:1', '4:3', '6:5'].forEach(pair => { const [a, b] = pair.split(':'); connectWire(q1, a, k1, b, 'power'); });
+    ['2:1', '4:3', '6:5'].forEach(pair => { const [a, b] = pair.split(':'); connectWire(k1, a, f1, b, 'power'); });
+    ['2:U1', '4:V1', '6:W1'].forEach(pair => { const [a, b] = pair.split(':'); connectWire(f1, a, m1, b, 'power'); });
+
+    // Comando +24V -> Emergência -> Desliga -> Liga (paralelo Selo K1 13/14) -> Boia -> Térmico 95/96 -> Bobina K1 A1
+    connectWire(psu, '+24V', s0, '11', 'ctrl');
+    connectWire(s0, '12', s2, '11', 'ctrl');
+    connectWire(s2, '12', s1, '13', 'ctrl');
+    connectWire(s2, '12', k1, '13', 'ctrl'); // Selo entrada
+    connectWire(s1, '14', boia, '11', 'ctrl');
+    connectWire(k1, '14', boia, '11', 'ctrl'); // Selo saída
+    connectWire(boia, '12', f1, '95', 'ctrl');
+    connectWire(f1, '96', k1, 'A1', 'ctrl');
+    connectWire(f1, '96', hRun, 'X1', 'ctrl'); // Sinaleiro Verde ligado junto com K1
+
+    // Alarme de Falha Térmica (97/98 -> Sinaleiro Vermelho)
+    connectWire(psu, '+24V', f1, '97', 'ctrl');
+    connectWire(f1, '98', hFlt, 'X1', 'ctrl');
+
+    // Retorno 0V
+    connectWire(k1, 'A2', psu, '0V', 'gnd');
+    connectWire(hRun, 'X2', psu, '0V', 'gnd');
+    connectWire(hFlt, 'X2', psu, '0V', 'gnd');
+
+    addLog('Cenário 1 carregado: Bomba + Tanque (Convencional com Boia e Selo). Clique em S1 para partir.', 'ok');
+  } else if (name === 'pump_pid') {
+    // Cenário 2: Bomba + Tanque (CLP + Ultrassônico 4-20mA + Inversor WEG PID)
+    const al = createComponent('FEEDER_3P', 40, 40, 'AL1');
+    const q1 = createComponent('BREAKER_3P', 40, 130, 'Q1');
+    const u1 = createComponent('VFD_WEG', 40, 240, 'U1', { profile: 7 });
+    const m1 = createComponent('MOTOR_PUMP', 50, 420, 'M1');
+
+    const psu = createComponent('PSU_24V', 260, 40, 'G1');
+    const s0 = createComponent('BTN_EMERG', 260, 120, 'S0');
+    const s3 = createComponent('SELECTOR', 360, 120, 'S3', { state: { on: true } });
+    const lit = createComponent('ULTRA_420', 240, 320, 'LIT1');
+    const clp = createComponent('PLC', 430, 230, 'CLP1', {
+      blocks: [
+        { id: 'b1', type: 'AND', in1: 'DI1', in2: 'DI2', out: 'DO1', enabled: true, state: false },
+        { id: 'b2', type: 'COMP_AI', in1: 'AI1', op: '<', setpoint: 16.0, out: 'DO2', enabled: true, state: false },
+        { id: 'b3', type: 'NOT', in1: 'DI1', out: 'DO3', enabled: true, state: false }
+      ]
+    });
+    const hRun = createComponent('LAMP', 450, 420, 'H1', { color: 'green' });
+    const hAlm = createComponent('LAMP', 530, 420, 'H2', { color: 'red' });
+
+    app.components.push(al, q1, u1, m1, psu, s0, s3, lit, clp, hRun, hAlm);
+
+    // Força
+    ['L1:1', 'L2:3', 'L3:5'].forEach(p => { const [a, b] = p.split(':'); connectWire(al, a, q1, b, 'power'); });
+    ['2:R', '4:S', '6:T'].forEach(p => { const [a, b] = p.split(':'); connectWire(q1, a, u1, b, 'power'); });
+    ['U:U1', 'V:V1', 'W:W1'].forEach(p => { const [a, b] = p.split(':'); connectWire(u1, a, m1, b, 'power'); });
+
+    // Comando + CLP
+    connectWire(psu, '+24V', clp, '+24V', 'ctrl');
+    connectWire(psu, '0V', clp, '0V', 'gnd');
+    connectWire(psu, '+24V', s0, '11', 'ctrl');
+    connectWire(s0, '12', clp, 'DI1', 'ctrl');
+    connectWire(psu, '+24V', s3, '13', 'ctrl');
+    connectWire(s3, '14', clp, 'DI2', 'ctrl');
+
+    // Saídas CLP -> Inversor DI1 + Sinaleiros
+    connectWire(clp, 'DO1', u1, 'DI1', 'ctrl');
+    connectWire(clp, 'DO1', hRun, 'X1', 'ctrl');
+    connectWire(clp, 'DO3', hAlm, 'X1', 'ctrl');
+    connectWire(hRun, 'X2', psu, '0V', 'gnd');
+    connectWire(hAlm, 'X2', psu, '0V', 'gnd');
+
+    // Instrumentação 4-20mA (Ultrassônico -> CLP AI1 e Inversor AI1)
+    connectWire(lit, 'OUT', clp, 'AI1', 'analog');
+    connectWire(lit, 'OUT', u1, 'AI1', 'analog');
+
+    addLog('Cenário 2 carregado: CLP + Ultrassônico 4-20mA + Inversor WEG em PID Interno (Setpoint 65%).', 'ok');
+  } else if (name === 'conveyor_ss') {
+    // Cenário 3: Correia Transportadora (Soft Starter + Segurança de Campo + CLP)
+    const al = createComponent('FEEDER_3P', 40, 40, 'AL1');
+    const q1 = createComponent('BREAKER_3P', 40, 130, 'Q1');
+    const ss1 = createComponent('SOFT_STARTER', 40, 240, 'SS1');
+    const m1 = createComponent('MOTOR_BELT', 50, 400, 'M1');
+
+    const psu = createComponent('PSU_24V', 260, 40, 'G1');
+    const s0 = createComponent('BTN_EMERG', 260, 120, 'S0');
+    const pc = createComponent('PULL_CORD', 350, 120, 'ZS1');
+    const ma = createComponent('MISALIGN', 450, 120, 'ZA1');
+    const s3 = createComponent('SELECTOR', 560, 120, 'S3', { state: { on: true } });
+
+    const clp = createComponent('PLC', 340, 240, 'CLP1', {
+      blocks: [
+        { id: 'b1', type: 'AND', in1: 'DI1', in2: 'DI2', out: 'DO1', enabled: true, state: false },
+        { id: 'b2', type: 'NOT', in1: 'DI1', out: 'DO2', enabled: true, state: false }
+      ]
+    });
+    const hByp = createComponent('LAMP', 260, 410, 'H1', { color: 'green' });
+    const hAlm = createComponent('LAMP', 350, 410, 'H2', { color: 'red' });
+
+    app.components.push(al, q1, ss1, m1, psu, s0, pc, ma, s3, clp, hByp, hAlm);
+
+    ['L1:1', 'L2:3', 'L3:5'].forEach(p => { const [a, b] = p.split(':'); connectWire(al, a, q1, b, 'power'); });
+    ['2:R', '4:S', '6:T'].forEach(p => { const [a, b] = p.split(':'); connectWire(q1, a, ss1, b, 'power'); });
+    ['U:U1', 'V:V1', 'W:W1'].forEach(p => { const [a, b] = p.split(':'); connectWire(ss1, a, m1, b, 'power'); });
+
+    connectWire(psu, '+24V', clp, '+24V', 'ctrl');
+    connectWire(psu, '0V', clp, '0V', 'gnd');
+
+    // Malha de segurança em série -> CLP DI1
+    connectWire(psu, '+24V', s0, '11', 'ctrl');
+    connectWire(s0, '12', pc, '11', 'ctrl');
+    connectWire(pc, '12', ma, '11', 'ctrl');
+    connectWire(ma, '12', clp, 'DI1', 'ctrl');
+
+    // Seletora Liga -> CLP DI2
+    connectWire(psu, '+24V', s3, '13', 'ctrl');
+    connectWire(s3, '14', clp, 'DI2', 'ctrl');
+
+    // CLP DO1 -> Soft Starter DI1
+    connectWire(clp, 'DO1', ss1, 'DI1', 'ctrl');
+    connectWire(ss1, 'BYP', hByp, 'X1', 'ctrl');
+    connectWire(clp, 'DO2', hAlm, 'X1', 'ctrl');
+    connectWire(hByp, 'X2', psu, '0V', 'gnd');
+    connectWire(hAlm, 'X2', psu, '0V', 'gnd');
+
+    addLog('Cenário 3 carregado: Correia Transportadora com Soft Starter e Intertravamentos de Segurança.', 'ok');
+  } else if (name === 'crusher_vfd') {
+    // Cenário 4: Britador (Inversor WEG Partida Pesada Vetorial + Boost de Torque)
+    const al = createComponent('FEEDER_3P', 40, 40, 'AL1');
+    const q1 = createComponent('BREAKER_3P', 40, 130, 'Q1');
+    const u1 = createComponent('VFD_WEG', 40, 240, 'U1', { profile: 9 });
+    const m1 = createComponent('MOTOR_CRUSHER', 50, 420, 'M1');
+
+    const psu = createComponent('PSU_24V', 280, 40, 'G1');
+    const s0 = createComponent('BTN_EMERG', 280, 130, 'S0');
+    const s3 = createComponent('SELECTOR', 280, 220, 'S3', { state: { on: true } });
+    const pit = createComponent('PRESS_420', 280, 330, 'PIT1');
+    const hRun = createComponent('LAMP', 420, 220, 'H1', { color: 'amber' });
+
+    app.components.push(al, q1, u1, m1, psu, s0, s3, pit, hRun);
+
+    ['L1:1', 'L2:3', 'L3:5'].forEach(p => { const [a, b] = p.split(':'); connectWire(al, a, q1, b, 'power'); });
+    ['2:R', '4:S', '6:T'].forEach(p => { const [a, b] = p.split(':'); connectWire(q1, a, u1, b, 'power'); });
+    ['U:U1', 'V:V1', 'W:W1'].forEach(p => { const [a, b] = p.split(':'); connectWire(u1, a, m1, b, 'power'); });
+
+    connectWire(psu, '+24V', s0, '11', 'ctrl');
+    connectWire(s0, '12', s3, '13', 'ctrl');
+    connectWire(s3, '14', u1, 'DI1', 'ctrl');
+    connectWire(s3, '14', hRun, 'X1', 'ctrl');
+    connectWire(hRun, 'X2', psu, '0V', 'gnd');
+    connectWire(pit, 'OUT', u1, 'AI1', 'analog');
+
+    addLog('Cenário 4 carregado: Britador com Inversor WEG em Perfil 09 (Vetorial Sensorless + Boost Torque).', 'ok');
+  } else {
+    addLog('Novo projeto em branco criado. Insira componentes pela biblioteca à esquerda.', 'info');
+  }
+
+  applyStandardTags();
+  renderAll();
+  renderInspector();
+  updateStatusCounts();
+}
+
+function applyStandardTags() {
+  const std = STANDARDS[app.standard];
+  document.getElementById('statusStd').textContent = `Norma: ${std.name}`;
+  document.getElementById('telVoltage').textContent = `${std.voltage}V 3~`;
+  const counters = {};
+  app.components.forEach(c => {
+    const pref = std.prefixes[c.type] || 'X';
+    counters[pref] = (counters[pref] || 0) + 1;
+    c.tag = `${pref}${counters[pref]}`;
+  });
+}
+
+// --- 8. MOTOR DE SIMULAÇÃO ELÉTRICA REAL (SOLVER DE CONECTIVIDADE + FÍSICA) ---
+function getPinKey(compId, pinId) { return `${compId}:${pinId}`; }
+
+function stepSimulation(dt) {
+  if (!app.running) return;
+  const std = STANDARDS[app.standard];
+
+  // 1) Atualiza estados de sensores de campo vinculados ao processo
+  app.components.forEach(c => {
+    if (c.type === 'FLOAT_SW') {
+      // Histerese da boia: fecha abaixo de lowPct, abre acima de highPct
+      if (app.process.tankLevel <= c.props.lowPct) c.state.closed = true;
+      else if (app.process.tankLevel >= c.props.highPct) c.state.closed = false;
+    }
+    if (c.type === 'ULTRA_420') {
+      c.state.mA = app.faults.wireBreak420 ? 0.0 : (4 + (app.process.tankLevel / 100) * 16);
+    }
+    if (c.type === 'PRESS_420') {
+      const val = Math.min(100, Math.max(0, app.process.crusherLoad));
+      c.state.mA = app.faults.wireBreak420 ? 0.0 : (4 + (val / 100) * 16);
+    }
+  });
+
+  // 2) Monta grafo de conectividade (fios + pontes internas de contatos fechados)
+  const adj = new Map();
+  const addEdge = (a, b) => {
+    if (!adj.has(a)) adj.set(a, []);
+    if (!adj.has(b)) adj.set(b, []);
+    adj.get(a).push(b);
+    adj.get(b).push(a);
+  };
+
+  app.wires.forEach(w => {
+    addEdge(getPinKey(w.fromComp, w.fromPin), getPinKey(w.toComp, w.toPin));
+  });
+
+  // Pontes internas de componentes passivos/contatos
+  app.components.forEach(c => {
+    const k = p => getPinKey(c.id, p);
+    if (c.type === 'BREAKER_3P' && c.state.closed) {
+      addEdge(k('1'), k('2')); addEdge(k('3'), k('4')); addEdge(k('5'), k('6'));
+    }
+    if (c.type === 'CONTACTOR' && c.state.energized) {
+      addEdge(k('1'), k('2')); addEdge(k('3'), k('4')); addEdge(k('5'), k('6'));
+      addEdge(k('13'), k('14'));
+    }
+    if (c.type === 'THERMAL') {
+      addEdge(k('1'), k('2')); addEdge(k('3'), k('4')); addEdge(k('5'), k('6'));
+      if (!c.state.tripped) addEdge(k('95'), k('96'));
+      else addEdge(k('97'), k('98'));
+    }
+    if (c.type === 'BTN_EMERG' && !c.state.pressed) addEdge(k('11'), k('12'));
+    if (c.type === 'BTN_STOP' && !c.state.pressed) addEdge(k('11'), k('12'));
+    if (c.type === 'BTN_START' && c.state.pressed) addEdge(k('13'), k('14'));
+    if (c.type === 'SELECTOR' && c.state.on) addEdge(k('13'), k('14'));
+    if (c.type === 'FLOAT_SW' && c.state.closed) addEdge(k('11'), k('12'));
+    if (c.type === 'PULL_CORD' && !app.faults.pullCord) addEdge(k('11'), k('12'));
+    if (c.type === 'MISALIGN' && !app.faults.misalign) addEdge(k('11'), k('12'));
+    if (c.type === 'TIMER_TON' && c.state.done) addEdge(k('15'), k('18'));
+    if (c.type === 'VFD_WEG' && c.state.running) addEdge(k('RL1A'), k('RL1B'));
+  });
+
+  // Helper BFS para propagar sinais
+  function bfs(startKeys) {
+    const visited = new Set(startKeys);
+    const q = [...startKeys];
+    while (q.length) {
+      const cur = q.shift();
+      const neighbors = adj.get(cur) || [];
+      for (const n of neighbors) {
+        if (!visited.has(n)) { visited.add(n); q.push(n); }
+      }
+    }
+    return visited;
+  }
+
+  // Propagação de +24V (fontes + saídas DO ativas de CLPs + BYP/FLT de Soft Starter)
+  const seeds24 = [];
+  const seeds0 = [];
+  const seedsL1 = [], seedsL2 = [], seedsL3 = [];
+
+  app.components.forEach(c => {
+    const k = p => getPinKey(c.id, p);
+    if (c.type === 'PSU_24V') { seeds24.push(k('+24V')); seeds0.push(k('0V')); }
+    if (c.type === 'FEEDER_3P') {
+      seedsL1.push(k('L1'));
+      if (!app.faults.phaseLoss) seedsL2.push(k('L2'));
+      seedsL3.push(k('L3'));
+    }
+    if (c.type === 'PLC' && c.state.powered) {
+      ['DO1', 'DO2', 'DO3', 'DO4'].forEach(d => { if (c.state.DO[d]) seeds24.push(k(d)); });
+    }
+    if (c.type === 'SOFT_STARTER' && c.state.powered) {
+      if (c.state.bypass) seeds24.push(k('BYP'));
+      if (c.state.fault) seeds24.push(k('FLT'));
+    }
+  });
+
+  const net24 = bfs(seeds24);
+  const net0 = bfs(seeds0);
+  const netL1 = bfs(seedsL1);
+  const netL2 = bfs(seedsL2);
+  const netL3 = bfs(seedsL3);
+
+  // Propagação Analógica 4-20 mA
+  const analogMap = new Map();
+  app.components.forEach(c => {
+    if (c.type === 'ULTRA_420' || c.type === 'PRESS_420') {
+      const reach = bfs([getPinKey(c.id, 'OUT')]);
+      reach.forEach(node => analogMap.set(node, c.state.mA));
+    }
+    if (c.type === 'PLC' && c.state.powered) {
+      const reach = bfs([getPinKey(c.id, 'AO1')]);
+      reach.forEach(node => analogMap.set(node, c.state.AO.AO1));
+    }
+  });
+
+  // Salva estados dos pinos para visualização
+  app.pinStates = {};
+  const allKeys = new Set([...net24, ...net0, ...netL1, ...netL2, ...netL3, ...analogMap.keys()]);
+  allKeys.forEach(k => {
+    app.pinStates[k] = {
+      ctrl24: net24.has(k),
+      gnd0: net0.has(k),
+      L1: netL1.has(k),
+      L2: netL2.has(k),
+      L3: netL3.has(k),
+      analog: analogMap.has(k) ? analogMap.get(k) : null
+    };
+  });
+
+  // 3) Atualiza Bobinas, Sinaleiros, Temporizadores e CLP
+  app.components.forEach(c => {
+    const k = p => getPinKey(c.id, p);
+    if (c.type === 'CONTACTOR') {
+      c.state.energized = net24.has(k('A1')) && net0.has(k('A2'));
+    }
+    if (c.type === 'LAMP') {
+      c.state.lit = net24.has(k('X1')) && net0.has(k('X2'));
+    }
+    if (c.type === 'TIMER_TON') {
+      c.state.energized = net24.has(k('A1')) && net0.has(k('A2'));
+      if (c.state.energized) {
+        c.state.elapsed = Math.min(c.props.delay, c.state.elapsed + dt);
+        c.state.done = c.state.elapsed >= c.props.delay;
+      } else {
+        c.state.elapsed = 0; c.state.done = false;
+      }
+    }
+    if (c.type === 'PLC') {
+      c.state.powered = net24.has(k('+24V')) && net0.has(k('0V'));
+      if (c.state.powered) {
+        ['DI1', 'DI2', 'DI3', 'DI4'].forEach(d => c.state.DI[d] = net24.has(k(d)));
+        c.state.AI.AI1 = analogMap.has(k('AI1')) ? analogMap.get(k('AI1')) : 4.0;
+        c.state.AI.AI2 = analogMap.has(k('AI2')) ? analogMap.get(k('AI2')) : 4.0;
+        runPLCLogic(c, dt);
+      } else {
+        ['DO1', 'DO2', 'DO3', 'DO4'].forEach(d => c.state.DO[d] = false);
+      }
+    }
+  });
+
+  // 4) Atualiza Inversores WEG e Soft Starters (propagando saída controlada para motores)
+  const driveOutputs = new Map(); // pinKey => { freqPct, powered, fault }
+
+  app.components.forEach(c => {
+    const k = p => getPinKey(c.id, p);
+    if (c.type === 'VFD_WEG') {
+      const has3P = netL1.has(k('R')) && netL2.has(k('S')) && netL3.has(k('T'));
+      const hasAnyP = netL1.has(k('R')) || netL2.has(k('S')) || netL3.has(k('T'));
+      c.state.powered = hasAnyP;
+      c.state.dcBus = has3P ? Math.round(std.voltage * 1.41) : (hasAnyP ? Math.round(std.voltage * 0.9) : 0);
+
+      const di1 = net24.has(k('DI1')), di2 = net24.has(k('DI2')), di3 = net24.has(k('DI3')), di4 = net24.has(k('DI4'));
+      c.state.ai1mA = analogMap.has(k('AI1')) ? analogMap.get(k('AI1')) : 4.0;
+
+      // Checa falhas
+      if (hasAnyP && !has3P) c.state.fault = 'F022 (Falta Fase)';
+      else if (app.faults.overload && c.state.running) c.state.fault = 'F072 (Sobrecarga)';
+      else if (app.faults.wireBreak420 && (c.props.profile === 5 || c.props.profile === 7)) c.state.fault = 'F080 (Cabo 4-20mA)';
+      else if (di3 && c.props.profile === 2) c.state.fault = null;
+
+      if (!c.state.powered) {
+        c.state.running = false; c.state.freq = 0; c.state.status = 'OFF';
+      } else if (c.state.fault) {
+        c.state.running = false; c.state.freq = Math.max(0, c.state.freq - 40 * dt); c.state.status = c.state.fault.split(' ')[0];
+      } else {
+        // Lógica dos 10 perfis WEG
+        let cmdRun = false;
+        let targetFreq = Number(c.props.refFreq) || 60;
+        const fMin = Number(c.props.P0133) || 0;
+        const fMax = Number(c.props.P0134) || 60;
+
+        if (c.props.profile === 1 || c.props.P0220 === 'LOC') {
+          cmdRun = c.state.locRun;
+        } else if (c.props.profile === 3) {
+          if (di1) c.state.latch3w = true;
+          if (!di2) c.state.latch3w = false;
+          cmdRun = c.state.latch3w;
+        } else {
+          cmdRun = di1;
+        }
+
+        if (c.props.profile === 4 && cmdRun) {
+          if (di3) c.props.refFreq = Math.min(fMax, c.props.refFreq + 10 * dt);
+          if (di4) c.props.refFreq = Math.max(fMin, c.props.refFreq - 10 * dt);
+          targetFreq = c.props.refFreq;
+        } else if (c.props.profile === 5) {
+          const norm = Math.max(0, Math.min(1, (c.state.ai1mA - 4) / 16));
+          targetFreq = fMin + norm * (fMax - fMin);
+        } else if (c.props.profile === 6) {
+          const code = (di2 ? 1 : 0) + (di3 ? 2 : 0);
+          targetFreq = [15, 30, 45, 60][code];
+        } else if (c.props.profile === 7 && cmdRun) {
+          // Controle PID Interno (mantém nível no Setpoint P0525)
+          const pvPct = Math.max(0, Math.min(100, ((c.state.ai1mA - 4) / 16) * 100));
+          const err = Number(c.props.P0525) - pvPct;
+          c.state.pidInt = Math.max(-50, Math.min(100, c.state.pidInt + err * Number(c.props.P0521) * dt));
+          const outPct = Math.max(0, Math.min(100, err * Number(c.props.P0520) + c.state.pidInt));
+          targetFreq = outPct < 2 ? 0 : (fMin + (outPct / 100) * (fMax - fMin));
+        }
+
+        if (c.props.profile === 10) c.state.dir = di2 ? -1 : 1;
+
+        c.state.running = cmdRun && targetFreq > 0.5;
+        const accelRate = fMax / Math.max(0.5, Number(c.props.P0100) || 5);
+        const decelRate = fMax / Math.max(0.5, Number(c.props.P0101) || 5);
+        const desired = cmdRun ? targetFreq : 0;
+
+        if (c.state.freq < desired) c.state.freq = Math.min(desired, c.state.freq + accelRate * dt);
+        else if (c.state.freq > desired) c.state.freq = Math.max(desired, c.state.freq - decelRate * dt);
+
+        c.state.status = c.state.freq > 0.5 ? 'RUN' : 'RDY';
+      }
+
+      if (c.state.freq > 0.5) {
+        const reach = bfs([k('U'), k('V'), k('W')]);
+        reach.forEach(n => driveOutputs.set(n, { freq: c.state.freq, pct: c.state.freq / 60, source: c }));
+      }
+    }
+
+    if (c.type === 'SOFT_STARTER') {
+      const has3P = netL1.has(k('R')) && netL2.has(k('S')) && netL3.has(k('T'));
+      const hasAnyP = netL1.has(k('R')) || netL2.has(k('S')) || netL3.has(k('T'));
+      c.state.powered = hasAnyP;
+      const di1 = net24.has(k('DI1'));
+
+      if (hasAnyP && !has3P) c.state.fault = 'E02 (Falta Fase)';
+      else if (app.faults.overload && c.state.running) c.state.fault = 'E05 (Sobrecarga)';
+
+      if (!c.state.powered || c.state.fault) {
+        c.state.running = false; c.state.voltPct = 0; c.state.bypass = false;
+      } else if (di1) {
+        c.state.running = true;
+        if (c.state.voltPct < c.props.vInit) c.state.voltPct = c.props.vInit;
+        const rate = (100 - c.props.vInit) / Math.max(1, c.props.tAccel);
+        c.state.voltPct = Math.min(100, c.state.voltPct + rate * dt);
+        c.state.bypass = c.state.voltPct >= 99.5;
+      } else {
+        c.state.bypass = false;
+        const rate = 100 / Math.max(1, c.props.tDecel);
+        c.state.voltPct = Math.max(0, c.state.voltPct - rate * dt);
+        if (c.state.voltPct <= 1) c.state.running = false;
+      }
+
+      if (c.state.voltPct > 5) {
+        const reach = bfs([k('U'), k('V'), k('W')]);
+        reach.forEach(n => driveOutputs.set(n, { freq: 60 * (c.state.voltPct / 100), pct: c.state.voltPct / 100, source: c }));
+      }
+    }
+  });
+
+  // 5) Atualiza Motores, Corrente Total, Curto-Circuito e Relé Térmico
+  let totalI = 0;
+  let pumpPct = 0, beltPct = 0, crusherPct = 0;
+
+  app.components.forEach(c => {
+    if (!c.type.startsWith('MOTOR_')) return;
+    const k = p => getPinKey(c.id, p);
+    const direct3P = netL1.has(k('U1')) && netL2.has(k('V1')) && netL3.has(k('W1'));
+    const drv = driveOutputs.get(k('U1'));
+
+    if ((direct3P || drv) && app.faults.shortCircuit) {
+      // Curto-circuito desarma disjuntores fechados
+      app.components.forEach(b => {
+        if (b.type === 'BREAKER_3P' && b.state.closed) {
+          b.state.closed = false;
+          addLog(`CURTO-CIRCUITO! Disjuntor ${b.tag} desarmou instantaneamente.`, 'err');
+        }
+      });
+      c.state.running = false; c.state.rpm = 0; c.state.current = 0;
+      return;
+    }
+
+    let pct = 0;
+    if (drv) { pct = drv.pct; c.state.freq = drv.freq; }
+    else if (direct3P) { pct = 1.0; c.state.freq = 60; }
+    else { c.state.freq = 0; }
+
+    c.state.running = pct > 0.02;
+    c.state.rpm = Math.round(pct * 1760);
+
+    // Cálculo de corrente nominal I = P / (sqrt(3) * V * 0.85)
+    const iNom = (c.props.powerKw * 1000) / (1.732 * std.voltage * 0.85);
+    let loadFactor = 0.8;
+    if (c.type === 'MOTOR_CRUSHER') loadFactor = app.process.crusherLoad / 100;
+    if (app.faults.overload) loadFactor *= 1.8;
+
+    c.state.current = c.state.running ? +(iNom * (0.35 + 0.65 * pct) * loadFactor).toFixed(1) : 0;
+    totalI += c.state.current;
+
+    if (drv && drv.source) drv.source.state.current = c.state.current;
+
+    if (c.type === 'MOTOR_PUMP') pumpPct = Math.max(pumpPct, pct);
+    if (c.type === 'MOTOR_BELT') beltPct = Math.max(beltPct, pct);
+    if (c.type === 'MOTOR_CRUSHER') crusherPct = Math.max(crusherPct, pct);
+  });
+
+  // Disparo do Relé Térmico se sobrecarga ativa e motor rodando
+  if (app.faults.overload && totalI > 5) {
+    app.components.forEach(c => {
+      if (c.type === 'THERMAL' && !c.state.tripped) {
+        c.state.tripped = true;
+        addLog(`SOBRECARGA! Relé Térmico ${c.tag} atuou (95/96 aberto, 97/98 fechado).`, 'err');
+      }
+    });
+  }
+
+  // 6) Física do Processo (Tanque, Correia, Britador)
+  app.process.totalCurrent = +totalI.toFixed(1);
+  app.process.pumpFlow = +(pumpPct * 85).toFixed(1); // m3/h
+  app.process.pressure = +(pumpPct * 6.2).toFixed(1); // bar
+  const inflow = pumpPct * 14.0 * dt;
+  const outflow = (app.process.tankDrain / 100) * 10.5 * dt;
+  app.process.tankLevel = Math.max(0, Math.min(100, app.process.tankLevel + inflow - outflow));
+  app.process.beltSpeed = Math.round(beltPct * 100);
+  app.process.crusherSpeed = Math.round(crusherPct * 100);
+
+  // Tendência
+  app.trendData.push({ lvl: app.process.tankLevel, vel: Math.max(pumpPct, beltPct, crusherPct) * 100, cur: totalI });
+  if (app.trendData.length > 90) app.trendData.shift();
+}
+
+// --- 9. EXECUÇÃO DOS BLOCOS LÓGICOS DO CLP ---
+function runPLCLogic(plc, dt) {
+  const getVal = (ref) => {
+    if (!ref) return false;
+    if (ref.startsWith('DI')) return !!plc.state.DI[ref];
+    if (ref.startsWith('DO')) return !!plc.state.DO[ref];
+    return false;
+  };
+
+  // Reseta DOs que não são SELO antes de avaliar
+  const drivenDOs = new Set();
+  (plc.props.blocks || []).forEach(b => {
+    if (!b.enabled) { b.state = false; return; }
+    let res = false;
+    if (b.type === 'AND') res = getVal(b.in1) && getVal(b.in2);
+    else if (b.type === 'OR') res = getVal(b.in1) || getVal(b.in2);
+    else if (b.type === 'NOT') res = !getVal(b.in1);
+    else if (b.type === 'SELO') {
+      if (getVal(b.in2)) b.latched = false;
+      else if (getVal(b.in1)) b.latched = true;
+      res = !!b.latched;
+    } else if (b.type === 'TON') {
+      if (getVal(b.in1)) b.elapsed = Math.min(b.delay || 3, (b.elapsed || 0) + dt);
+      else b.elapsed = 0;
+      res = b.elapsed >= (b.delay || 3);
+    } else if (b.type === 'TOF') {
+      if (getVal(b.in1)) { b.elapsed = b.delay || 3; res = true; }
+      else { b.elapsed = Math.max(0, (b.elapsed || 0) - dt); res = b.elapsed > 0; }
+    } else if (b.type === 'COMP_AI') {
+      const val = plc.state.AI[b.in1] ?? 4.0;
+      const sp = Number(b.setpoint) || 12.0;
+      res = b.op === '>' ? (val > sp) : (val < sp);
+    } else if (b.type === 'SCALE_AO') {
+      const val = plc.state.AI[b.in1] ?? 4.0;
+      plc.state.AO.AO1 = Math.max(4, Math.min(20, val * (Number(b.gain) || 1)));
+      res = true;
+    }
+    b.state = res;
+    if (b.out && b.out.startsWith('DO')) {
+      plc.state.DO[b.out] = res;
+      drivenDOs.add(b.out);
+    }
+  });
+  ['DO1', 'DO2', 'DO3', 'DO4'].forEach(d => { if (!drivenDOs.has(d)) plc.state.DO[d] = false; });
+}
+
+// --- 10. RENDERIZAÇÃO DO CANVAS SVG ---
+function getPinPos(comp, pinId) {
+  const def = COMP_DEFS[comp.type];
+  const pin = def.pins.find(p => p.id === pinId);
+  return pin ? { x: comp.x + pin.x, y: comp.y + pin.y } : { x: comp.x, y: comp.y };
+}
+
+function getWireColor(type) {
+  return { power: '#ef4444', ctrl: '#3b82f6', gnd: '#94a3b8', analog: '#10b981' }[type] || '#3b82f6';
+}
+
+function renderAll() {
+  const vp = document.getElementById('viewport');
+  vp.setAttribute('transform', `translate(${app.panX},${app.panY}) scale(${app.zoom})`);
+  renderWires();
+  renderComponents();
+}
+
+function renderWires() {
+  const layer = document.getElementById('wiresLayer');
+  layer.innerHTML = '';
+  app.wires.forEach(w => {
+    const c1 = app.components.find(c => c.id === w.fromComp);
+    const c2 = app.components.find(c => c.id === w.toComp);
+    if (!c1 || !c2) return;
+    const p1 = getPinPos(c1, w.fromPin);
+    const p2 = getPinPos(c2, w.toPin);
+
+    // Roteamento ortogonal limpo
+    const midY = (p1.y + p2.y) / 2;
+    const d = `M ${p1.x} ${p1.y} L ${p1.x} ${midY} L ${p2.x} ${midY} L ${p2.x} ${p2.y}`;
+
+    const st = app.pinStates[getPinKey(c1.id, w.fromPin)];
+    const energized = st && (
+      (w.type === 'power' && (st.L1 || st.L2 || st.L3)) ||
+      (w.type === 'ctrl' && st.ctrl24) ||
+      (w.type === 'analog' && st.analog !== null && st.analog >= 4)
+    );
+
+    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    path.setAttribute('d', d);
+    path.setAttribute('fill', 'none');
+    path.setAttribute('stroke', getWireColor(w.type));
+    path.setAttribute('stroke-width', w.type === 'power' ? '3' : '2.2');
+    path.setAttribute('stroke-linejoin', 'round');
+    path.classList.add('wire-path');
+    if (energized && app.running) path.classList.add('wire-energized');
+    if (app.selectedType === 'wire' && app.selectedId === w.id) path.classList.add('wire-selected');
+
+    path.addEventListener('click', (e) => {
+      e.stopPropagation();
+      app.selectedType = 'wire';
+      app.selectedId = w.id;
+      renderAll();
+      renderInspector();
+    });
+    layer.appendChild(path);
+  });
+}
+
+function renderComponents() {
+  const layer = document.getElementById('componentsLayer');
+  layer.innerHTML = '';
+
+  app.components.forEach(c => {
+    const def = COMP_DEFS[c.type];
+    const g = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+    g.setAttribute('transform', `translate(${c.x},${c.y})`);
+    g.classList.add('comp-group');
+    if (app.selectedType === 'comp' && app.selectedId === c.id) g.classList.add('comp-selected');
+
+    // Corpo principal
+    const rect = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+    rect.setAttribute('width', def.w);
+    rect.setAttribute('height', def.h);
+    rect.setAttribute('rx', 6);
+    rect.setAttribute('fill', def.color);
+    rect.setAttribute('stroke', '#64748b');
+    rect.setAttribute('stroke-width', 1.5);
+    rect.classList.add('comp-body');
+    g.appendChild(rect);
+
+    // Tag e Título
+    const tagTxt = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+    tagTxt.setAttribute('x', 6); tagTxt.setAttribute('y', 14);
+    tagTxt.setAttribute('fill', '#f8fafc'); tagTxt.setAttribute('font-size', '10');
+    tagTxt.setAttribute('font-weight', 'bold'); tagTxt.setAttribute('font-family', 'JetBrains Mono');
+    tagTxt.textContent = c.tag;
+    g.appendChild(tagTxt);
+
+    // Conteúdo específico de cada componente
+    let statusLine = def.label;
+    let badgeColor = '#94a3b8';
+
+    if (c.type === 'BREAKER_3P') {
+      statusLine = c.state.closed ? 'FECHADO (ON)' : 'ABERTO (OFF)';
+      badgeColor = c.state.closed ? '#4ade80' : '#f87171';
+    } else if (c.type === 'CONTACTOR') {
+      statusLine = c.state.energized ? 'ENERGIZADO' : 'REPOUSO';
+      badgeColor = c.state.energized ? '#4ade80' : '#94a3b8';
+    } else if (c.type === 'THERMAL') {
+      statusLine = c.state.tripped ? 'TRIP (FALHA)' : 'NORMAL';
+      badgeColor = c.state.tripped ? '#f87171' : '#34d399';
+    } else if (c.type === 'BTN_EMERG') {
+      statusLine = c.state.pressed ? 'TRAVADA!' : 'NORMAL NF';
+      badgeColor = c.state.pressed ? '#f87171' : '#cbd5e1';
+    } else if (c.type === 'BTN_START') {
+      statusLine = c.state.pressed ? 'ACIONADA' : 'PULSAR NA';
+      badgeColor = c.state.pressed ? '#4ade80' : '#a7f3d0';
+    } else if (c.type === 'BTN_STOP') {
+      statusLine = c.state.pressed ? 'ABERTA' : 'NORMAL NF';
+      badgeColor = c.state.pressed ? '#f87171' : '#fed7aa';
+    } else if (c.type === 'SELECTOR') {
+      statusLine = c.state.on ? 'LIGADA (1)' : 'DESL (0)';
+      badgeColor = c.state.on ? '#38bdf8' : '#94a3b8';
+    } else if (c.type === 'FLOAT_SW') {
+      statusLine = c.state.closed ? 'BAIXO (FECH)' : 'CHEIO (ABR)';
+      badgeColor = c.state.closed ? '#38bdf8' : '#fbbf24';
+    } else if (c.type === 'ULTRA_420' || c.type === 'PRESS_420') {
+      statusLine = `${c.state.mA.toFixed(1)} mA`;
+      badgeColor = c.state.mA < 3.5 ? '#f87171' : '#34d399';
+    } else if (c.type === 'PULL_CORD') {
+      statusLine = app.faults.pullCord ? 'ACIONADA!' : 'OK (NF)';
+      badgeColor = app.faults.pullCord ? '#f87171' : '#cbd5e1';
+    } else if (c.type === 'MISALIGN') {
+      statusLine = app.faults.misalign ? 'DESALINH.!' : 'OK (NF)';
+      badgeColor = app.faults.misalign ? '#fbbf24' : '#cbd5e1';
+    } else if (c.type === 'VFD_WEG') {
+      // Mini display IHM no canvas
+      const disp = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+      disp.setAttribute('x', 10); disp.setAttribute('y', 22); disp.setAttribute('width', 112); disp.setAttribute('height', 46);
+      disp.setAttribute('rx', 4); disp.setAttribute('fill', '#020617'); disp.setAttribute('stroke', '#38bdf8'); disp.setAttribute('stroke-width', 1);
+      g.appendChild(disp);
+
+      const dTxt = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+      dTxt.setAttribute('x', 66); dTxt.setAttribute('y', 43); dTxt.setAttribute('text-anchor', 'middle');
+      dTxt.setAttribute('fill', c.state.fault ? '#f87171' : '#38bdf8'); dTxt.setAttribute('font-size', '14');
+      dTxt.setAttribute('font-weight', 'bold'); dTxt.setAttribute('font-family', 'JetBrains Mono');
+      dTxt.textContent = c.state.fault ? c.state.status : `${c.state.freq.toFixed(1)} Hz`;
+      g.appendChild(dTxt);
+
+      const dSub = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+      dSub.setAttribute('x', 66); dSub.setAttribute('y', 60); dSub.setAttribute('text-anchor', 'middle');
+      dSub.setAttribute('fill', '#94a3b8'); dSub.setAttribute('font-size', '9'); dSub.setAttribute('font-family', 'JetBrains Mono');
+      dSub.textContent = `P${String(c.props.profile).padStart(2,'0')} | ${c.state.current}A | ${c.state.status}`;
+      g.appendChild(dSub);
+
+      statusLine = 'WEG CFW500 (Clique p/ IHM)';
+      badgeColor = '#7dd3fc';
+    } else if (c.type === 'SOFT_STARTER') {
+      statusLine = c.state.fault ? c.state.fault : (c.state.bypass ? 'BYPASS 100%' : `${Math.round(c.state.voltPct)}% V`);
+      badgeColor = c.state.fault ? '#f87171' : (c.state.bypass ? '#4ade80' : '#38bdf8');
+    } else if (c.type === 'PLC') {
+      // LEDs de DI/DO no bloco do CLP
+      statusLine = c.state.powered ? 'RUN (Clique p/ Lógica)' : 'SEM ALIMENTAÇÃO';
+      badgeColor = c.state.powered ? '#4ade80' : '#f87171';
+      ['DI1','DI2','DI3','DI4'].forEach((d, idx) => {
+        const led = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+        led.setAttribute('cx', 72 + idx * 22); led.setAttribute('cy', 18); led.setAttribute('r', 3.5);
+        led.setAttribute('fill', c.state.DI[d] ? '#38bdf8' : '#1e293b');
+        g.appendChild(led);
+      });
+      ['DO1','DO2','DO3','DO4'].forEach((d, idx) => {
+        const led = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+        led.setAttribute('cx', 24 + idx * 28); led.setAttribute('cy', 102); led.setAttribute('r', 3.5);
+        led.setAttribute('fill', c.state.DO[d] ? '#4ade80' : '#1e293b');
+        g.appendChild(led);
+      });
+    } else if (c.type === 'LAMP') {
+      const lampColors = { green: '#22c55e', red: '#ef4444', amber: '#f59e0b' };
+      const col = lampColors[c.props.color] || '#22c55e';
+      const circ = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+      circ.setAttribute('cx', def.w / 2); circ.setAttribute('cy', 31); circ.setAttribute('r', 12);
+      circ.setAttribute('fill', c.state.lit ? col : '#0f172a');
+      circ.setAttribute('stroke', col); circ.setAttribute('stroke-width', 2);
+      if (c.state.lit) circ.setAttribute('filter', `drop-shadow(0 0 8px ${col})`);
+      g.appendChild(circ);
+      statusLine = '';
+    } else if (c.type.startsWith('MOTOR_')) {
+      const circ = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+      circ.setAttribute('cx', def.w / 2); circ.setAttribute('cy', 38); circ.setAttribute('r', 18);
+      circ.setAttribute('fill', '#0f172a'); circ.setAttribute('stroke', c.state.running ? '#4ade80' : '#64748b');
+      circ.setAttribute('stroke-width', 2);
+      g.appendChild(circ);
+
+      const mTxt = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+      mTxt.setAttribute('x', def.w / 2); mTxt.setAttribute('y', 42); mTxt.setAttribute('text-anchor', 'middle');
+      mTxt.setAttribute('fill', c.state.running ? '#4ade80' : '#94a3b8'); mTxt.setAttribute('font-size', '11');
+      mTxt.setAttribute('font-weight', 'bold'); mTxt.textContent = 'M 3~';
+      g.appendChild(mTxt);
+
+      statusLine = `${c.state.rpm} RPM | ${c.state.current}A`;
+      badgeColor = c.state.running ? '#4ade80' : '#94a3b8';
+    }
+
+    if (statusLine) {
+      const stTxt = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+      stTxt.setAttribute('x', def.w / 2);
+      stTxt.setAttribute('y', c.type === 'VFD_WEG' ? 88 : (c.type.startsWith('MOTOR_') ? 68 : def.h - 14));
+      stTxt.setAttribute('text-anchor', 'middle');
+      stTxt.setAttribute('fill', badgeColor);
+      stTxt.setAttribute('font-size', '9');
+      stTxt.setAttribute('font-family', 'JetBrains Mono');
+      stTxt.textContent = statusLine;
+      g.appendChild(stTxt);
+    }
+
+    // Bornes (Pins)
+    def.pins.forEach(p => {
+      const pk = getPinKey(c.id, p.id);
+      const pst = app.pinStates[pk];
+      const active = pst && (pst.ctrl24 || pst.L1 || pst.L2 || pst.L3 || (pst.analog !== null && pst.analog >= 4));
+
+      const dot = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+      dot.setAttribute('cx', p.x); dot.setAttribute('cy', p.y); dot.setAttribute('r', 4.5);
+      dot.setAttribute('fill', active ? '#facc15' : getWireColor(p.kind));
+      dot.setAttribute('stroke', '#0f172a'); dot.setAttribute('stroke-width', 1.2);
+      dot.classList.add('pin-dot');
+
+      dot.addEventListener('mouseenter', (e) => showPinTooltip(e, c, p, pst));
+      dot.addEventListener('mouseleave', () => document.getElementById('pinTooltip').classList.add('hidden'));
+      dot.addEventListener('mousedown', (e) => {
+        e.stopPropagation();
+        handlePinClick(c, p);
+      });
+      g.appendChild(dot);
+
+      // Rótulo pequeno do borne
+      const plbl = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+      plbl.setAttribute('x', p.x === 0 ? 7 : (p.x === def.w ? def.w - 7 : p.x));
+      plbl.setAttribute('y', p.y === 0 ? 11 : (p.y === def.h ? def.h - 5 : p.y + 3));
+      plbl.setAttribute('text-anchor', p.x === 0 ? 'start' : (p.x === def.w ? 'end' : 'middle'));
+      plbl.setAttribute('fill', '#cbd5e1'); plbl.setAttribute('font-size', '7.5');
+      plbl.setAttribute('font-family', 'JetBrains Mono'); plbl.style.pointerEvents = 'none';
+      plbl.textContent = p.id;
+      g.appendChild(plbl);
+    });
+
+    // Interação de arrastar e clique direto no componente
+    g.addEventListener('mousedown', (e) => startDragComp(e, c));
+    g.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (dragMoved) return;
+      app.selectedType = 'comp';
+      app.selectedId = c.id;
+      handleDirectCompInteract(c);
+      renderAll();
+      renderInspector();
+    });
+
+    layer.appendChild(g);
+  });
+}
+
+function showPinTooltip(e, comp, pin, pst) {
+  const tip = document.getElementById('pinTooltip');
+  let val = '0V / Aberto';
+  if (pst) {
+    if (pst.L1 || pst.L2 || pst.L3) val = `${STANDARDS[app.standard].voltage}V 3~`;
+    else if (pst.ctrl24) val = '+24Vcc';
+    else if (pst.gnd0) val = '0V (Comum)';
+    else if (pst.analog !== null) val = `${pst.analog.toFixed(2)} mA`;
+  }
+  tip.textContent = `${comp.tag}.${pin.id} — ${val}`;
+  tip.style.left = (e.clientX + 12) + 'px';
+  tip.style.top = (e.clientY - 24) + 'px';
+  tip.classList.remove('hidden');
+}
+
+function handleDirectCompInteract(c) {
+  if (c.type === 'BREAKER_3P') {
+    c.state.closed = !c.state.closed;
+    addLog(`Disjuntor ${c.tag} ${c.state.closed ? 'FECHADO' : 'ABERTO'}.`, 'info');
+  } else if (c.type === 'BTN_EMERG') {
+    c.state.pressed = !c.state.pressed;
+    addLog(`Emergência ${c.tag} ${c.state.pressed ? 'ACIONADA (TRAVADA)' : 'DESTRAVADA'}.`, c.state.pressed ? 'err' : 'ok');
+  } else if (c.type === 'SELECTOR') {
+    c.state.on = !c.state.on;
+  } else if (c.type === 'BTN_START') {
+    c.state.pressed = true;
+    setTimeout(() => { c.state.pressed = false; }, 350);
+  } else if (c.type === 'BTN_STOP') {
+    c.state.pressed = true;
+    setTimeout(() => { c.state.pressed = false; }, 350);
+  } else if (c.type === 'THERMAL' && c.state.tripped) {
+    c.state.tripped = false;
+    addLog(`Relé Térmico ${c.tag} resetado.`, 'ok');
+  } else if (c.type === 'VFD_WEG' || c.type === 'SOFT_STARTER' || c.type === 'PLC') {
+    switchTab('inspector');
+  }
+}
+
+// --- 11. ARRASTAR COMPONENTES E CONECTAR FIOS ---
+let draggingComp = null, dragOffX = 0, dragOffY = 0, dragMoved = false;
+
+function screenToSvg(clientX, clientY) {
+  const svg = document.getElementById('cadSvg');
+  const rect = svg.getBoundingClientRect();
+  return {
+    x: (clientX - rect.left - app.panX) / app.zoom,
+    y: (clientY - rect.top - app.panY) / app.zoom
+  };
+}
+
+function startDragComp(e, comp) {
+  if (app.mode !== 'select') return;
+  draggingComp = comp;
+  dragMoved = false;
+  const pt = screenToSvg(e.clientX, e.clientY);
+  dragOffX = pt.x - comp.x;
+  dragOffY = pt.y - comp.y;
+}
+
+window.addEventListener('mousemove', (e) => {
+  if (draggingComp) {
+    const pt = screenToSvg(e.clientX, e.clientY);
+    const nx = Math.round((pt.x - dragOffX) / 10) * 10;
+    const ny = Math.round((pt.y - dragOffY) / 10) * 10;
+    if (nx !== draggingComp.x || ny !== draggingComp.y) {
+      draggingComp.x = nx; draggingComp.y = ny;
+      dragMoved = true;
+      renderAll();
+    }
+  }
+  if (app.wireStart) {
+    const pt = screenToSvg(e.clientX, e.clientY);
+    const tmp = document.getElementById('tempWireLayer');
+    tmp.innerHTML = `<line x1="${app.wireStart.x}" y1="${app.wireStart.y}" x2="${pt.x}" y2="${pt.y}" stroke="${getWireColor(app.wireType)}" stroke-width="2.5" stroke-dasharray="5 3"/>`;
+  }
+});
+
+window.addEventListener('mouseup', () => { draggingComp = null; });
+
+function handlePinClick(comp, pin) {
+  if (app.mode !== 'wire') {
+    setMode('wire');
+  }
+  const pos = getPinPos(comp, pin.id);
+  if (!app.wireStart) {
+    app.wireStart = { compId: comp.id, pinId: pin.id, x: pos.x, y: pos.y };
+    // Auto-ajusta tipo de cabo conforme o borne clicado
+    app.wireType = pin.kind;
+    document.getElementById('selWireType').value = pin.kind;
+    document.getElementById('statusMsg').textContent = `Conectando de ${comp.tag}.${pin.id}... Clique no borne de destino.`;
+  } else {
+    if (app.wireStart.compId !== comp.id || app.wireStart.pinId !== pin.id) {
+      app.wires.push({
+        id: nextId('w'),
+        fromComp: app.wireStart.compId, fromPin: app.wireStart.pinId,
+        toComp: comp.id, toPin: pin.id,
+        type: app.wireType
+      });
+      addLog(`Fio conectado: ${comp.tag}.${pin.id}`, 'info');
+      updateStatusCounts();
+    }
+    app.wireStart = null;
+    document.getElementById('tempWireLayer').innerHTML = '';
+    document.getElementById('statusMsg').textContent = 'Conexão concluída.';
+    renderAll();
+  }
+}
+
+// --- 12. SINÓTICO AO VIVO E GRÁFICO DE TENDÊNCIA ---
+function updateSynopticUI() {
+  const p = app.process;
+  document.getElementById('telCurrent').textContent = `${p.totalCurrent.toFixed(1)} A`;
+  document.getElementById('synTankBadge').textContent = `Nível: ${p.tankLevel.toFixed(1)}%`;
+
+  // Água no tanque (y=27..123, altura=96)
+  const h = (p.tankLevel / 100) * 96;
+  const y = 123 - h;
+  const water = document.getElementById('synWaterRect');
+  water.setAttribute('y', y); water.setAttribute('height', h);
+  document.getElementById('synFloatBall').setAttribute('cy', Math.max(35, Math.min(115, y)));
+  document.getElementById('synUltraBeam').setAttribute('y2', y);
+
+  const pipe = document.getElementById('synPipeFlow');
+  if (p.pumpFlow > 0.5) {
+    pipe.classList.remove('opacity-0');
+    pipe.classList.add('wire-energized');
+    const imp = document.getElementById('synPumpImpeller');
+    imp.setAttribute('transform', `rotate(${(Date.now() * 0.4) % 360})`);
+  } else {
+    pipe.classList.add('opacity-0');
+    pipe.classList.remove('wire-energized');
+  }
+
+  document.getElementById('synFlowTxt').textContent = `${p.pumpFlow.toFixed(1)} m³/h`;
+  document.getElementById('synPressTxt').textContent = `${p.pressure.toFixed(1)} bar`;
+  const mA = app.faults.wireBreak420 ? 0.0 : (4 + (p.tankLevel / 100) * 16);
+  document.getElementById('synMaTxt').textContent = `${mA.toFixed(1)} mA`;
+
+  // Correia
+  const beltLine = document.getElementById('synBeltLine');
+  document.getElementById('synBeltBadge').textContent = `${Math.round(p.beltSpeed * 17.6)} RPM`;
+  document.getElementById('synBeltStatus').textContent = p.beltSpeed > 0 ? `OPERANDO (${p.beltSpeed}%)` : 'PARADA';
+  if (p.beltSpeed > 0) beltLine.classList.add('belt-running');
+  else beltLine.classList.remove('belt-running');
+
+  // Britador
+  const cb = document.getElementById('synCrusherBody');
+  document.getElementById('synCrusherBadge').textContent = `${p.crusherSpeed > 0 ? p.crusherLoad : 0}% Torque`;
+  if (p.crusherSpeed > 0) cb.classList.add('crusher-active');
+  else cb.classList.remove('crusher-active');
+
+  // Gráfico de tendência
+  const cvs = document.getElementById('trendCanvas');
+  const ctx = cvs.getContext('2d');
+  ctx.clearRect(0, 0, cvs.width, cvs.height);
+  ctx.strokeStyle = '#1e293b'; ctx.lineWidth = 1;
+  [25, 50, 75].forEach(gy => { ctx.beginPath(); ctx.moveTo(0, gy); ctx.lineTo(cvs.width, gy); ctx.stroke(); });
+
+  const drawSeries = (key, maxV, col) => {
+    if (app.trendData.length < 2) return;
+    ctx.strokeStyle = col; ctx.lineWidth = 1.8; ctx.beginPath();
+    app.trendData.forEach((d, i) => {
+      const x = (i / 89) * cvs.width;
+      const y = cvs.height - (Math.min(maxV, d[key]) / maxV) * (cvs.height - 8) - 4;
+      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    });
+    ctx.stroke();
+  };
+  drawSeries('lvl', 100, '#38bdf8');
+  drawSeries('vel', 100, '#34d399');
+  drawSeries('cur', 120, '#fbbf24');
+}
+
+// --- 13. INSPETOR & IHM DO INVERSOR WEG / SOFT STARTER / CLP ---
+function renderInspector() {
+  const box = document.getElementById('inspectorContent');
+  if (app.selectedType !== 'comp' || !app.selectedId) {
+    box.innerHTML = `<div class="p-3 bg-slate-800/50 rounded-lg border border-slate-700 text-slate-400">Selecione um componente no diagrama para ver propriedades, IHM do Inversor WEG, ajustes da Soft Starter ou lógica do CLP.</div>`;
+    return;
+  }
+  const c = app.components.find(x => x.id === app.selectedId);
+  if (!c) return;
+  const def = COMP_DEFS[c.type];
+
+  let html = `
+    <div class="bg-slate-800/80 border border-slate-700 rounded-xl p-3 space-y-2">
+      <div class="flex items-center justify-between">
+        <span class="font-bold text-sky-300 text-sm">${c.tag} — ${def.label}</span>
+        <span class="text-[10px] font-mono-tech text-slate-400">${c.type}</span>
+      </div>
+      <div class="grid grid-cols-2 gap-2 text-[11px]">
+        <label class="text-slate-400">Tag:
+          <input type="text" value="${c.tag}" onchange="updateCompField('${c.id}','tag',this.value)" class="w-full mt-0.5 bg-slate-950 border border-slate-700 rounded px-2 py-1 text-slate-100 font-mono-tech">
+        </label>
+        ${c.type.startsWith('MOTOR_') ? `
+        <label class="text-slate-400">Potência (kW):
+          <input type="number" value="${c.props.powerKw}" onchange="updateCompProp('${c.id}','powerKw',+this.value)" class="w-full mt-0.5 bg-slate-950 border border-slate-700 rounded px-2 py-1 text-slate-100 font-mono-tech">
+        </label>` : ''}
+        ${c.type === 'LAMP' ? `
+        <label class="text-slate-400">Cor LED:
+          <select onchange="updateCompProp('${c.id}','color',this.value)" class="w-full mt-0.5 bg-slate-950 border border-slate-700 rounded px-2 py-1 text-slate-100">
+            <option value="green" ${c.props.color==='green'?'selected':''}>Verde (Run)</option>
+            <option value="red" ${c.props.color==='red'?'selected':''}>Vermelho (Falha)</option>
+            <option value="amber" ${c.props.color==='amber'?'selected':''}>Amarelo (Alerta)</option>
+          </select>
+        </label>` : ''}
+        ${c.type === 'FLOAT_SW' ? `
+        <label class="text-slate-400">Liga Abaixo (%):
+          <input type="number" value="${c.props.lowPct}" onchange="updateCompProp('${c.id}','lowPct',+this.value)" class="w-full mt-0.5 bg-slate-950 border border-slate-700 rounded px-2 py-1 text-slate-100">
+        </label>
+        <label class="text-slate-400">Desl Acima (%):
+          <input type="number" value="${c.props.highPct}" onchange="updateCompProp('${c.id}','highPct',+this.value)" class="w-full mt-0.5 bg-slate-950 border border-slate-700 rounded px-2 py-1 text-slate-100">
+        </label>` : ''}
+        ${c.type === 'TIMER_TON' ? `
+        <label class="text-slate-400">Tempo TON (s):
+          <input type="number" step="0.5" value="${c.props.delay}" onchange="updateCompProp('${c.id}','delay',+this.value)" class="w-full mt-0.5 bg-slate-950 border border-slate-700 rounded px-2 py-1 text-slate-100">
+        </label>` : ''}
+      </div>
+    </div>
+  `;
+
+  // IHM INVERSOR WEG + 10 PERFIS + PARÂMETROS P-xxx
+  if (c.type === 'VFD_WEG') {
+    const profOptions = WEG_PROFILES.map(p => `<option value="${p.id}" ${c.props.profile===p.id?'selected':''}>${p.name}</option>`).join('');
+    const curProf = WEG_PROFILES.find(p => p.id === c.props.profile);
+    html += `
+      <div class="bg-slate-950 border-2 border-sky-700/70 rounded-xl p-3 space-y-2.5">
+        <div class="flex items-center justify-between">
+          <span class="text-xs font-bold text-sky-400">IHM WEG CFW500/CFW11</span>
+          <span class="text-[10px] font-mono-tech px-1.5 py-0.5 rounded ${c.state.fault?'bg-rose-900 text-rose-300':'bg-sky-950 text-sky-300'}">${c.state.status} | ${c.props.P0220}</span>
+        </div>
+        <!-- Display Digital -->
+        <div class="bg-black border border-slate-700 rounded-lg p-2.5 font-mono-tech grid grid-cols-3 text-center">
+          <div><div class="text-[9px] text-slate-500">FREQ (Hz)</div><div class="text-lg font-bold text-sky-400">${c.state.freq.toFixed(1)}</div></div>
+          <div><div class="text-[9px] text-slate-500">CORR (A)</div><div class="text-lg font-bold text-emerald-400">${c.state.current.toFixed(1)}</div></div>
+          <div><div class="text-[9px] text-slate-500">BARR CC</div><div class="text-lg font-bold text-amber-400">${c.state.dcBus}V</div></div>
+        </div>
+        <!-- Botões IHM -->
+        <div class="grid grid-cols-5 gap-1 text-[10px] font-bold">
+          <button onclick="vfdIHM('${c.id}','start')" class="py-1.5 rounded bg-emerald-700 hover:bg-emerald-600 text-white">I LIGA</button>
+          <button onclick="vfdIHM('${c.id}','stop')" class="py-1.5 rounded bg-rose-700 hover:bg-rose-600 text-white">O DESL</button>
+          <button onclick="vfdIHM('${c.id}','locrem')" class="py-1.5 rounded bg-slate-800 hover:bg-slate-700 text-sky-300">LOC/REM</button>
+          <button onclick="vfdIHM('${c.id}','up')" class="py-1.5 rounded bg-slate-800 hover:bg-slate-700 text-white">▲ +Hz</button>
+          <button onclick="vfdIHM('${c.id}','down')" class="py-1.5 rounded bg-slate-800 hover:bg-slate-700 text-white">▼ -Hz</button>
+        </div>
+        <!-- Seletor dos 10 Perfis -->
+        <div class="space-y-1">
+          <label class="text-[11px] font-semibold text-amber-300">Perfil Padronizado de Partida (10 Tipos WEG):</label>
+          <select onchange="changeWEGProfile('${c.id}', this.value)" class="w-full bg-slate-900 border border-amber-600/50 rounded px-2 py-1.5 text-[11px] text-slate-100">
+            ${profOptions}
+          </select>
+          <div class="text-[10px] text-slate-400">${curProf ? curProf.desc : ''}</div>
+        </div>
+        <!-- Parâmetros P-xxx -->
+        <div class="grid grid-cols-2 gap-1.5 text-[10px] font-mono-tech pt-1 border-t border-slate-800">
+          <label class="text-slate-400">P0100 Acel (s):<input type="number" step="0.5" value="${c.props.P0100}" onchange="updateCompProp('${c.id}','P0100',+this.value)" class="w-full bg-slate-900 border border-slate-700 rounded px-1.5 py-0.5 text-slate-100"></label>
+          <label class="text-slate-400">P0101 Desac (s):<input type="number" step="0.5" value="${c.props.P0101}" onchange="updateCompProp('${c.id}','P0101',+this.value)" class="w-full bg-slate-900 border border-slate-700 rounded px-1.5 py-0.5 text-slate-100"></label>
+          <label class="text-slate-400">P0133 F.Min (Hz):<input type="number" value="${c.props.P0133}" onchange="updateCompProp('${c.id}','P0133',+this.value)" class="w-full bg-slate-900 border border-slate-700 rounded px-1.5 py-0.5 text-slate-100"></label>
+          <label class="text-slate-400">P0134 F.Max (Hz):<input type="number" value="${c.props.P0134}" onchange="updateCompProp('${c.id}','P0134',+this.value)" class="w-full bg-slate-900 border border-slate-700 rounded px-1.5 py-0.5 text-slate-100"></label>
+          <label class="text-slate-400">P0136 Boost (%):<input type="number" value="${c.props.P0136}" onchange="updateCompProp('${c.id}','P0136',+this.value)" class="w-full bg-slate-900 border border-slate-700 rounded px-1.5 py-0.5 text-slate-100"></label>
+          <label class="text-slate-400">P0525 PID SP (%):<input type="number" value="${c.props.P0525}" onchange="updateCompProp('${c.id}','P0525',+this.value)" class="w-full bg-slate-900 border border-slate-700 rounded px-1.5 py-0.5 text-emerald-300"></label>
+          <label class="text-slate-400">P0520 PID Kp:<input type="number" step="0.1" value="${c.props.P0520}" onchange="updateCompProp('${c.id}','P0520',+this.value)" class="w-full bg-slate-900 border border-slate-700 rounded px-1.5 py-0.5 text-slate-100"></label>
+          <label class="text-slate-400">P0521 PID Ki:<input type="number" step="0.05" value="${c.props.P0521}" onchange="updateCompProp('${c.id}','P0521',+this.value)" class="w-full bg-slate-900 border border-slate-700 rounded px-1.5 py-0.5 text-slate-100"></label>
+        </div>
+        <div class="text-[10px] text-slate-500 font-mono-tech">Controle: ${c.props.P0202} | Ref: ${c.props.P0222} | AI1: ${c.state.ai1mA.toFixed(1)}mA</div>
+      </div>
+    `;
+  }
+
+  // SOFT STARTER
+  if (c.type === 'SOFT_STARTER') {
+    html += `
+      <div class="bg-slate-800/80 border border-slate-700 rounded-xl p-3 space-y-2 text-[11px]">
+        <div class="flex justify-between font-bold text-sky-300">
+          <span>Parametrização Soft Starter</span>
+          <span>${c.state.bypass ? 'BYPASS ATIVO' : Math.round(c.state.voltPct) + '% V'}</span>
+        </div>
+        <div class="grid grid-cols-2 gap-2 font-mono-tech">
+          <label class="text-slate-400">Tensão Inicial (%):<input type="number" min="30" max="80" value="${c.props.vInit}" onchange="updateCompProp('${c.id}','vInit',+this.value)" class="w-full bg-slate-950 border border-slate-700 rounded px-2 py-1 text-slate-100"></label>
+          <label class="text-slate-400">Rampa Acel (s):<input type="number" min="1" max="30" value="${c.props.tAccel}" onchange="updateCompProp('${c.id}','tAccel',+this.value)" class="w-full bg-slate-950 border border-slate-700 rounded px-2 py-1 text-slate-100"></label>
+          <label class="text-slate-400">Rampa Desac (s):<input type="number" min="1" max="30" value="${c.props.tDecel}" onchange="updateCompProp('${c.id}','tDecel',+this.value)" class="w-full bg-slate-950 border border-slate-700 rounded px-2 py-1 text-slate-100"></label>
+          <label class="text-slate-400">Lim. Corrente (%):<input type="number" value="${c.props.iLimit}" onchange="updateCompProp('${c.id}','iLimit',+this.value)" class="w-full bg-slate-950 border border-slate-700 rounded px-2 py-1 text-slate-100"></label>
+        </div>
+      </div>
+    `;
+  }
+
+  // CLP
+  if (c.type === 'PLC') {
+    html += `
+      <div class="bg-slate-800/80 border border-slate-700 rounded-xl p-3 space-y-2.5">
+        <div class="flex items-center justify-between">
+          <span class="font-bold text-sky-300">Status de I/O do CLP</span>
+          <button onclick="openPLCModal('${c.id}')" class="px-2.5 py-1 rounded bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold">🧠 Editor de Lógica</button>
+        </div>
+        <div class="grid grid-cols-2 gap-2 font-mono-tech text-[10px]">
+          <div class="bg-slate-950 p-2 rounded border border-slate-800 space-y-1">
+            <div class="text-slate-400 font-bold">Entradas Digitais</div>
+            ${['DI1','DI2','DI3','DI4'].map(d => `<div class="flex justify-between"><span>${d}</span><span class="${c.state.DI[d]?'text-sky-400 font-bold':'text-slate-600'}">${c.state.DI[d]?'1 (ON)':'0'}</span></div>`).join('')}
+          </div>
+          <div class="bg-slate-950 p-2 rounded border border-slate-800 space-y-1">
+            <div class="text-slate-400 font-bold">Saídas Digitais</div>
+            ${['DO1','DO2','DO3','DO4'].map(d => `<div class="flex justify-between"><span>${d}</span><span class="${c.state.DO[d]?'text-emerald-400 font-bold':'text-slate-600'}">${c.state.DO[d]?'1 (ON)':'0'}</span></div>`).join('')}
+          </div>
+        </div>
+        <div class="bg-slate-950 p-2 rounded border border-slate-800 font-mono-tech text-[10px] flex justify-between text-emerald-300">
+          <span>AI1: ${c.state.AI.AI1.toFixed(1)} mA</span>
+          <span>AI2: ${c.state.AI.AI2.toFixed(1)} mA</span>
+          <span>AO1: ${c.state.AO.AO1.toFixed(1)} mA</span>
+        </div>
+      </div>
+    `;
+  }
+
+  box.innerHTML = html;
+}
+
+window.updateCompField = (id, field, val) => {
+  const c = app.components.find(x => x.id === id);
+  if (c) { c[field] = val; renderAll(); }
+};
+window.updateCompProp = (id, prop, val) => {
+  const c = app.components.find(x => x.id === id);
+  if (c) { c.props[prop] = val; renderAll(); }
+};
+window.changeWEGProfile = (id, profId) => {
+  const c = app.components.find(x => x.id === id);
+  if (c) { applyWEGProfile(c, profId); renderInspector(); }
+};
+window.vfdIHM = (id, cmd) => {
+  const c = app.components.find(x => x.id === id);
+  if (!c) return;
+  if (cmd === 'start') { c.state.locRun = true; c.state.fault = null; }
+  if (cmd === 'stop') { c.state.locRun = false; c.state.fault = null; }
+  if (cmd === 'locrem') { c.props.P0220 = c.props.P0220 === 'LOC' ? 'REM' : 'LOC'; }
+  if (cmd === 'up') { c.props.refFreq = Math.min(c.props.P0134, (c.props.refFreq || 60) + 5); }
+  if (cmd === 'down') { c.props.refFreq = Math.max(c.props.P0133, (c.props.refFreq || 60) - 5); }
+  renderInspector();
+};
+
+// --- 14. EDITOR VISUAL DE LÓGICA DO CLP (MODAL) ---
+window.openPLCModal = (plcId) => {
+  app.activePlcId = plcId;
+  document.getElementById('plcModal').classList.remove('hidden');
+  renderPLCBlocks();
+};
+
+window.addPLCBlock = (type) => {
+  const plc = app.components.find(c => c.id === app.activePlcId);
+  if (!plc) return;
+  const blk = {
+    id: nextId('blk'), type, enabled: true, state: false,
+    in1: type === 'COMP_AI' || type === 'SCALE_AO' ? 'AI1' : 'DI1',
+    in2: 'DI2', op: '<', setpoint: 12.0, delay: 3.0, gain: 1.0,
+    out: type === 'SCALE_AO' ? 'AO1' : 'DO1'
+  };
+  plc.props.blocks.push(blk);
+  renderPLCBlocks();
+};
+
+window.removePLCBlock = (blkId) => {
+  const plc = app.components.find(c => c.id === app.activePlcId);
+  if (!plc) return;
+  plc.props.blocks = plc.props.blocks.filter(b => b.id !== blkId);
+  renderPLCBlocks();
+};
+
+window.updatePLCBlock = (blkId, field, val) => {
+  const plc = app.components.find(c => c.id === app.activePlcId);
+  if (!plc) return;
+  const b = plc.props.blocks.find(x => x.id === blkId);
+  if (b) b[field] = val;
+};
+
+function renderPLCBlocks() {
+  const plc = app.components.find(c => c.id === app.activePlcId);
+  const list = document.getElementById('plcBlocksList');
+  if (!plc || !list) return;
+  const dOpts = ['DI1','DI2','DI3','DI4','DO1','DO2','DO3','DO4'];
+  const oOpts = ['DO1','DO2','DO3','DO4'];
+
+  list.innerHTML = plc.props.blocks.map(b => `
+    <div class="flex flex-wrap items-center justify-between gap-2 bg-slate-800/80 border border-slate-700 rounded-xl p-2.5 text-xs font-mono-tech">
+      <div class="flex items-center gap-2">
+        <span class="w-3 h-3 rounded-full ${b.state ? 'bg-emerald-400 shadow-[0_0_8px_#34d399]' : 'bg-slate-600'}"></span>
+        <span class="px-2 py-0.5 rounded bg-sky-900/70 text-sky-300 font-bold">${b.type}</span>
+      </div>
+      <div class="flex flex-wrap items-center gap-2">
+        ${b.type === 'COMP_AI' || b.type === 'SCALE_AO' ? `
+          <select onchange="updatePLCBlock('${b.id}','in1',this.value)" class="bg-slate-950 border border-slate-700 rounded px-1.5 py-1">
+            <option value="AI1" ${b.in1==='AI1'?'selected':''}>AI1</option>
+            <option value="AI2" ${b.in1==='AI2'?'selected':''}>AI2</option>
+          </select>
+        ` : `
+          <select onchange="updatePLCBlock('${b.id}','in1',this.value)" class="bg-slate-950 border border-slate-700 rounded px-1.5 py-1">
+            ${dOpts.map(o => `<option value="${o}" ${b.in1===o?'selected':''}>${o}</option>`).join('')}
+          </select>
+        `}
+        ${['AND','OR','SELO'].includes(b.type) ? `
+          <span class="text-slate-500">${b.type==='SELO'?'RST:':'&'}</span>
+          <select onchange="updatePLCBlock('${b.id}','in2',this.value)" class="bg-slate-950 border border-slate-700 rounded px-1.5 py-1">
+            ${dOpts.map(o => `<option value="${o}" ${b.in2===o?'selected':''}>${o}</option>`).join('')}
+          </select>
+        ` : ''}
+        ${['TON','TOF'].includes(b.type) ? `
+          <span class="text-slate-400">Tempo(s):</span>
+          <input type="number" step="0.5" value="${b.delay||3}" onchange="updatePLCBlock('${b.id}','delay',+this.value)" class="w-16 bg-slate-950 border border-slate-700 rounded px-1.5 py-1">
+        ` : ''}
+        ${b.type === 'COMP_AI' ? `
+          <select onchange="updatePLCBlock('${b.id}','op',this.value)" class="bg-slate-950 border border-slate-700 rounded px-1.5 py-1">
+            <option value="<" ${b.op==='<'?'selected':''}>&lt;</option>
+            <option value=">" ${b.op==='>'?'selected':''}>&gt;</option>
+          </select>
+          <input type="number" step="0.5" value="${b.setpoint||12}" onchange="updatePLCBlock('${b.id}','setpoint',+this.value)" class="w-16 bg-slate-950 border border-slate-700 rounded px-1.5 py-1">
+          <span class="text-slate-400">mA</span>
+        ` : ''}
+        <span class="text-slate-500">→</span>
+        ${b.type === 'SCALE_AO' ? `<span class="text-emerald-400 font-bold">AO1</span>` : `
+          <select onchange="updatePLCBlock('${b.id}','out',this.value)" class="bg-slate-950 border border-slate-700 rounded px-1.5 py-1 text-emerald-300">
+            ${oOpts.map(o => `<option value="${o}" ${b.out===o?'selected':''}>${o}</option>`).join('')}
+          </select>
+        `}
+      </div>
+      <button onclick="removePLCBlock('${b.id}')" class="px-2 py-1 rounded bg-rose-900/50 hover:bg-rose-700 text-rose-200">✕</button>
+    </div>
+  `).join('') || '<div class="text-slate-500 text-center py-6">Nenhum bloco criado. Clique nos botões acima para programar o CLP.</div>';
+}
+
+// --- 15. EXPORTAÇÃO DXF REAL (AUTOCAD R12 AC1009) ---
+function exportDXF() {
+  const std = STANDARDS[app.standard];
+  const lines = [];
+  const push = (...a) => a.forEach(v => lines.push(String(v)));
+  const Y = y => 600 - y; // Inverte eixo Y para coordenadas CAD
+
+  push(0, 'SECTION', 2, 'HEADER', 9, '$ACADVER', 1, 'AC1009', 0, 'ENDSEC');
+  push(0, 'SECTION', 2, 'TABLES', 0, 'TABLE', 2, 'LAYER', 70, 6);
+  const layers = [
+    ['FORCA', 1], ['COMANDO', 5], ['INSTRUMENTACAO', 3],
+    ['SIMBOLOS', 7], ['TEXTOS', 2], ['CARIMBO', 8]
+  ];
+  layers.forEach(([name, col]) => {
+    push(0, 'LAYER', 2, name, 70, 0, 62, col, 6, 'CONTINUOUS');
+  });
+  push(0, 'ENDTAB', 0, 'ENDSEC');
+  push(0, 'SECTION', 2, 'ENTITIES');
+
+  const dxfLine = (x1, y1, x2, y2, layer) => {
+    push(0, 'LINE', 8, layer, 10, x1.toFixed(2), 20, Y(y1).toFixed(2), 30, 0, 11, x2.toFixed(2), 21, Y(y2).toFixed(2), 31, 0);
+  };
+  const dxfRect = (x, y, w, h, layer) => {
+    dxfLine(x, y, x + w, y, layer);
+    dxfLine(x + w, y, x + w, y + h, layer);
+    dxfLine(x + w, y + h, x, y + h, layer);
+    dxfLine(x, y + h, x, y, layer);
+  };
+  const dxfText = (x, y, h, txt, layer) => {
+    push(0, 'TEXT', 8, layer, 10, x.toFixed(2), 20, Y(y).toFixed(2), 30, 0, 40, h, 1, txt);
+  };
+
+  // Moldura e Carimbo Técnico
+  dxfRect(10, 10, 820, 560, 'CARIMBO');
+  dxfRect(560, 500, 270, 70, 'CARIMBO');
+  dxfText(570, 522, 8, 'MINESIM ELETRICA - DIAGRAMA CAD', 'TEXTOS');
+  dxfText(570, 540, 6, `NORMA: ${std.name} (${std.voltage}V)`, 'TEXTOS');
+  dxfText(570, 558, 6, `DATA: ${new Date().toLocaleDateString('pt-BR')}`, 'TEXTOS');
+
+  // Componentes
+  app.components.forEach(c => {
+    const def = COMP_DEFS[c.type];
+    dxfRect(c.x, c.y, def.w, def.h, 'SIMBOLOS');
+    dxfText(c.x + 4, c.y + 14, 7, c.tag, 'TEXTOS');
+    dxfText(c.x + 4, c.y + def.h - 6, 5, def.label, 'TEXTOS');
+    def.pins.forEach(p => {
+      push(0, 'CIRCLE', 8, 'SIMBOLOS', 10, (c.x + p.x).toFixed(2), 20, Y(c.y + p.y).toFixed(2), 30, 0, 40, 2.5);
+    });
+  });
+
+  // Fios
+  app.wires.forEach(w => {
+    const c1 = app.components.find(c => c.id === w.fromComp);
+    const c2 = app.components.find(c => c.id === w.toComp);
+    if (!c1 || !c2) return;
+    const p1 = getPinPos(c1, w.fromPin);
+    const p2 = getPinPos(c2, w.toPin);
+    const midY = (p1.y + p2.y) / 2;
+    const layer = w.type === 'power' ? 'FORCA' : (w.type === 'analog' ? 'INSTRUMENTACAO' : 'COMANDO');
+    dxfLine(p1.x, p1.y, p1.x, midY, layer);
+    dxfLine(p1.x, midY, p2.x, midY, layer);
+    dxfLine(p2.x, midY, p2.x, p2.y, layer);
+  });
+
+  push(0, 'ENDSEC', 0, 'EOF');
+  downloadFile('MineSim_Diagrama.dxf', lines.join('\r\n'), 'application/dxf');
+  showToast('Diagrama DXF exportado com layers (FORCA, COMANDO, INSTRUMENTACAO, SIMBOLOS).');
+}
+
+function downloadFile(filename, content, mime) {
+  const blob = new Blob([content], { type: mime });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+
+// --- 16. BOM (LISTA DE MATERIAIS) E JSON ---
+function openBOM() {
+  const map = new Map();
+  app.components.forEach(c => {
+    const key = COMP_DEFS[c.type].label;
+    if (!map.has(key)) map.set(key, { desc: key, tags: [], qty: 0 });
+    const item = map.get(key);
+    item.tags.push(c.tag);
+    item.qty++;
+  });
+  const tbody = document.getElementById('bomTableBody');
+  tbody.innerHTML = [...map.values()].map(i => `
+    <tr>
+      <td class="py-2 px-2 text-slate-200">${i.desc}</td>
+      <td class="py-2 px-2 text-sky-400">${i.tags.join(', ')}</td>
+      <td class="py-2 px-2 text-right font-bold text-amber-300">${i.qty}</td>
+    </tr>
+  `).join('');
+  document.getElementById('bomModal').classList.remove('hidden');
+}
+
+function exportBOMCsv() {
+  const rows = [['Item', 'Tags', 'Quantidade']];
+  const map = new Map();
+  app.components.forEach(c => {
+    const key = COMP_DEFS[c.type].label;
+    if (!map.has(key)) map.set(key, { desc: key, tags: [], qty: 0 });
+    map.get(key).tags.push(c.tag); map.get(key).qty++;
+  });
+  map.forEach(i => rows.push([`"${i.desc}"`, `"${i.tags.join(' ')}"`, i.qty]));
+  downloadFile('MineSim_BOM.csv', rows.map(r => r.join(',')).join('\n'), 'text/csv;charset=utf-8;');
+  showToast('Lista de Materiais (BOM.csv) exportada.');
+}
+
+// --- 17. INJEÇÃO DE FALHAS E UI AUXILIAR ---
+function toggleFault(key) {
+  app.faults[key] = !app.faults[key];
+  updateFaultButtons();
+  addLog(`Falha [${key}] ${app.faults[key] ? 'INJETADA' : 'REMOVIDA'}.`, app.faults[key] ? 'err' : 'ok');
+}
+
+function resetAllFaults(log = true) {
+  Object.keys(app.faults).forEach(k => app.faults[k] = false);
+  app.components.forEach(c => {
+    if (c.type === 'THERMAL') c.state.tripped = false;
+    if (c.type === 'BREAKER_3P') c.state.closed = true;
+    if (c.type === 'VFD_WEG') c.state.fault = null;
+    if (c.type === 'SOFT_STARTER') c.state.fault = null;
+  });
+  updateFaultButtons();
+  if (log) addLog('Reset Geral de Falhas executado.', 'ok');
+}
+
+function updateFaultButtons() {
+  document.querySelectorAll('.fault-btn').forEach(btn => {
+    const k = btn.dataset.fault;
+    const ind = btn.querySelector('.fault-ind');
+    if (app.faults[k]) {
+      btn.classList.add('border-rose-500', 'bg-rose-950/60');
+      ind.textContent = 'ATIVA';
+      ind.className = 'fault-ind text-[10px] font-mono-tech px-1.5 py-0.5 rounded bg-rose-600 text-white font-bold';
+    } else {
+      btn.classList.remove('border-rose-500', 'bg-rose-950/60');
+      ind.textContent = 'NORMAL';
+      ind.className = 'fault-ind text-[10px] font-mono-tech px-1.5 py-0.5 rounded bg-slate-800 text-slate-400';
+    }
+  });
+}
+
+function setMode(m) {
+  app.mode = m;
+  app.wireStart = null;
+  document.getElementById('tempWireLayer').innerHTML = '';
+  document.getElementById('btnModeSelect').className = m === 'select' ? 'px-2 py-1 rounded text-xs font-medium bg-sky-600 text-white' : 'px-2 py-1 rounded text-xs font-medium text-slate-300 hover:text-white';
+  document.getElementById('btnModeWire').className = m === 'wire' ? 'px-2 py-1 rounded text-xs font-medium bg-amber-600 text-white' : 'px-2 py-1 rounded text-xs font-medium text-slate-300 hover:text-white';
+  document.getElementById('statusMode').textContent = m === 'select' ? 'Modo: Selecionar/Mover' : 'Modo: Conectar Fios';
+}
+
+function switchTab(tabName) {
+  document.querySelectorAll('.tab-btn').forEach(b => {
+    const active = b.dataset.tab === tabName;
+    b.className = active
+      ? 'tab-btn py-2.5 border-b-2 border-amber-400 text-amber-400 bg-slate-900'
+      : 'tab-btn py-2.5 border-b-2 border-transparent text-slate-400 hover:text-slate-200';
+  });
+  document.querySelectorAll('.tab-pane').forEach(p => p.classList.add('hidden'));
+  document.getElementById(`tab-${tabName}`).classList.remove('hidden');
+}
+
+function updateStatusCounts() {
+  document.getElementById('statusCount').textContent = `Comp: ${app.components.length} | Fios: ${app.wires.length}`;
+}
+
+function buildLibrary() {
+  const cont = document.getElementById('libraryContainer');
+  const groups = {};
+  Object.entries(COMP_DEFS).forEach(([type, def]) => {
+    if (!groups[def.cat]) groups[def.cat] = [];
+    groups[def.cat].push({ type, ...def });
+  });
+  cont.innerHTML = Object.entries(groups).map(([cat, items]) => `
+    <div>
+      <div class="text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1 px-1">${cat}</div>
+      <div class="space-y-1">
+        ${items.map(it => `
+          <button onclick="insertFromLib('${it.type}')" class="w-full text-left px-2.5 py-1.5 rounded-lg bg-slate-800/70 hover:bg-slate-700 border border-slate-700/70 text-slate-200 flex items-center justify-between transition">
+            <span>${it.label}</span>
+            <span class="text-[10px] text-sky-400">+</span>
+          </button>
+        `).join('')}
+      </div>
+    </div>
+  `).join('');
+}
+
+window.insertFromLib = (type) => {
+  const c = createComponent(type, 180 + Math.random() * 140, 140 + Math.random() * 140);
+  app.components.push(c);
+  app.selectedType = 'comp'; app.selectedId = c.id;
+  updateStatusCounts();
+  renderAll();
+  renderInspector();
+  showToast(`${c.tag} (${COMP_DEFS[type].label}) adicionado ao diagrama.`);
+};
+
+// --- 18. EVENT LISTENERS E LOOP PRINCIPAL ---
+function initApp() {
+  buildLibrary();
+
+  document.getElementById('btnSimToggle').onclick = () => {
+    app.running = !app.running;
+    document.getElementById('simIcon').textContent = app.running ? '⏸' : '▶';
+    document.getElementById('simLabel').textContent = app.running ? 'Pausar' : 'Simular';
+    const badge = document.getElementById('simStatusBadge');
+    badge.textContent = app.running ? '● SIMULANDO' : '○ PARADO';
+    badge.className = app.running
+      ? 'px-2 py-1 rounded text-[11px] font-mono-tech font-bold bg-emerald-950 text-emerald-400 border border-emerald-700/60'
+      : 'px-2 py-1 rounded text-[11px] font-mono-tech font-bold bg-slate-800 text-slate-400 border border-slate-700';
+  };
+
+  document.getElementById('btnSimReset').onclick = () => {
+    loadScenario(document.getElementById('selScenario').value);
+    showToast('Simulação resetada.');
+  };
+
+  document.getElementById('selStandard').onchange = (e) => {
+    app.standard = e.target.value;
+    applyStandardTags();
+    renderAll();
+    renderInspector();
+    addLog(`Norma alterada para ${STANDARDS[app.standard].name}.`, 'info');
+  };
+
+  document.getElementById('selScenario').onchange = (e) => loadScenario(e.target.value);
+  document.getElementById('btnModeSelect').onclick = () => setMode('select');
+  document.getElementById('btnModeWire').onclick = () => setMode('wire');
+  document.getElementById('selWireType').onchange = (e) => app.wireType = e.target.value;
+
+  document.getElementById('btnZoomIn').onclick = () => { app.zoom = Math.min(1.8, app.zoom + 0.12); renderAll(); };
+  document.getElementById('btnZoomOut').onclick = () => { app.zoom = Math.max(0.45, app.zoom - 0.12); renderAll(); };
+  document.getElementById('btnZoomFit').onclick = () => { app.zoom = 0.92; app.panX = 20; app.panY = 20; renderAll(); };
+
+  document.getElementById('btnDelete').onclick = () => {
+    if (app.selectedType === 'comp') {
+      app.wires = app.wires.filter(w => w.fromComp !== app.selectedId && w.toComp !== app.selectedId);
+      app.components = app.components.filter(c => c.id !== app.selectedId);
+    } else if (app.selectedType === 'wire') {
+      app.wires = app.wires.filter(w => w.id !== app.selectedId);
+    }
+    app.selectedId = null; app.selectedType = null;
+    updateStatusCounts(); renderAll(); renderInspector();
+  };
+
+  document.getElementById('btnBOM').onclick = openBOM;
+  document.getElementById('btnCloseBOM').onclick = () => document.getElementById('bomModal').classList.add('hidden');
+  document.getElementById('btnExportBOMCsv').onclick = exportBOMCsv;
+  document.getElementById('btnDXF').onclick = exportDXF;
+  document.getElementById('btnClosePLC').onclick = () => document.getElementById('plcModal').classList.add('hidden');
+
+  document.getElementById('btnSaveJSON').onclick = () => {
+    const data = JSON.stringify({ standard: app.standard, components: app.components, wires: app.wires }, null, 2);
+    downloadFile('MineSim_Projeto.json', data, 'application/json');
+    showToast('Projeto salvo em MineSim_Projeto.json');
+  };
+  document.getElementById('btnLoadJSON').onclick = () => document.getElementById('fileLoadJSON').click();
+  document.getElementById('fileLoadJSON').onchange = (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+    const r = new FileReader();
+    r.onload = () => {
+      try {
+        const obj = JSON.parse(r.result);
+        app.standard = obj.standard || 'IEC_440';
+        app.components = obj.components || [];
+        app.wires = obj.wires || [];
+        document.getElementById('selStandard').value = app.standard;
+        renderAll(); updateStatusCounts();
+        showToast('Projeto carregado com sucesso!');
+      } catch { showToast('Arquivo JSON inválido.'); }
+    };
+    r.readAsText(file);
+  };
+
+  document.querySelectorAll('.tab-btn').forEach(b => b.onclick = () => switchTab(b.dataset.tab));
+  document.querySelectorAll('.fault-btn').forEach(b => b.onclick = () => toggleFault(b.dataset.fault));
+  document.getElementById('btnResetFaults').onclick = () => resetAllFaults(true);
+  document.getElementById('btnClearLog').onclick = () => document.getElementById('alarmLog').innerHTML = '';
+
+  document.getElementById('sldTankDrain').oninput = (e) => {
+    app.process.tankDrain = +e.target.value;
+    document.getElementById('lblTankDrain').textContent = `${e.target.value}%`;
+  };
+  document.getElementById('sldCrusherLoad').oninput = (e) => {
+    app.process.crusherLoad = +e.target.value;
+    document.getElementById('lblCrusherLoad').textContent = `${e.target.value}%`;
+  };
+  document.getElementById('btnSynPullCord').onclick = () => toggleFault('pullCord');
+  document.getElementById('btnSynMisalign').onclick = () => toggleFault('misalign');
+
+  document.getElementById('cadSvg').addEventListener('click', () => {
+    app.selectedId = null; app.selectedType = null; app.wireStart = null;
+    document.getElementById('tempWireLayer').innerHTML = '';
+    renderAll(); renderInspector();
+  });
+
+  // Carrega Cenário 1 inicial
+  loadScenario('pump_conv');
+
+  // Loop de simulação (10 Hz)
+  setInterval(() => {
+    stepSimulation(0.1);
+    renderAll();
+    updateSynopticUI();
+    if (!document.getElementById('plcModal').classList.contains('hidden')) renderPLCBlocks();
+    // Atualiza valores ao vivo no inspetor se CLP/VFD selecionado sem perder foco de inputs
+    if (app.selectedType === 'comp' && document.activeElement.tagName !== 'INPUT' && document.activeElement.tagName !== 'SELECT') {
+      const c = app.components.find(x => x.id === app.selectedId);
+      if (c && (c.type === 'VFD_WEG' || c.type === 'PLC' || c.type === 'SOFT_STARTER')) renderInspector();
+    }
+  }, 100);
+}
+
+window.onload = initApp;
+</script>
+</body>
+</html>
